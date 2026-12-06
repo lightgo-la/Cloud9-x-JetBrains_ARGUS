@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ARGUS — Scout · Draft · Plan · Simulate</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="bg-layer" aria-hidden="true"></div>
+  <div id="bg-dim" aria-hidden="true"></div>
+
+  <!-- ============================ HEADER: brand · workflow steps · tools ============================ -->
+  <header class="top">
+    <div class="brand" title="Macro scouting × Fearless draft — one Rust core, one Wasm binary"><b>ARGUS</b></div>
+    <nav class="tabs steps" role="tablist" aria-label="Workflow">
+      <button role="tab" data-tab="macro" class="on"><i>1</i><span data-i18n="tab_macro"></span></button>
+      <button role="tab" data-tab="draft"><i>2</i><span data-i18n="tab_draft"></span></button>
+      <button role="tab" data-tab="scenarios"><i>3</i><span data-i18n="tab_scenarios"></span></button>
+      <button role="tab" data-tab="simulate"><i>4</i><span data-i18n="tab_simulate"></span></button>
+    </nav>
+    <div class="right">
+      <details class="menu" id="data-menu">
+        <summary><span id="data-label"></span></summary>
+        <div class="menu-body">
+          <p id="data-note" class="small"></p>
+          <label class="file"><span data-i18n="load_files"></span><input id="m-files" type="file" accept=".json,application/json" multiple></label>
+          <p class="small muted" data-i18n="load_hint"></p>
+          <button id="m-reset" class="ghost" data-i18n="reset_samples"></button>
+          <p id="m-count" class="small muted"></p>
+          <p id="perf" class="small muted"></p>
+        </div>
+      </details>
+      <button id="bg-open" class="ghost" data-i18n="bg_button"></button>
+      <button id="lang" class="ghost" title="English / 한국어">EN / KO</button>
+      <button id="assist-open" class="assist-toggle" aria-controls="assist" aria-expanded="false" data-i18n="as_open"></button>
+      <button id="settings-open" class="settings-toggle" aria-haspopup="dialog" aria-controls="settings-dialog"><span aria-hidden="true">⚙</span><span data-i18n="set_button"></span></button>
+    </div>
+  </header>
+
+  <!-- ============================ MATCHUP BAR: shared by every step ============================ -->
+  <section class="matchup" aria-label="Matchup">
+    <label class="mu-team us"><span data-i18n="us"></span><select id="g-us"></select></label>
+    <button id="g-swap" class="ghost icon" title="Swap" aria-label="Swap teams">⇄</button>
+    <label class="mu-team them"><span data-i18n="them"></span><select id="g-them"></select></label>
+    <p id="tab-hint" class="hint"></p>
+    <button id="next-step" class="primary"></button>
+  </section>
+  <div id="error" class="error" hidden></div>
+
+  <!-- ============================ 1 · SCOUT ============================ -->
+  <main id="tab-macro" class="tab on">
+    <section class="controls row">
+      <div class="field"><span data-i18n="analyse"></span>
+        <div class="seg" id="m-who" data-value="them">
+          <button data-value="them" data-i18n="them"></button><button data-value="us" data-i18n="us"></button>
+        </div></div>
+      <div class="field"><span data-i18n="layer"></span>
+        <div class="seg" id="m-layer" data-value="paths">
+          <button data-value="paths" data-i18n="layer_paths"></button><button data-value="wards" data-i18n="layer_wards"></button><button data-value="presence" data-i18n="layer_presence"></button>
+        </div></div>
+      <label class="for-wards"><span data-i18n="objective"></span>
+        <select id="m-objective">
+          <option value="all" data-i18n="all"></option>
+          <option value="dragon" data-i18n="dragon" selected></option>
+          <option value="grubs" data-i18n="grubs"></option>
+          <option value="herald" data-i18n="herald"></option>
+          <option value="baron" data-i18n="baron"></option>
+        </select></label>
+      <label class="for-wards"><span data-i18n="window"></span><input id="m-window" type="number" min="10" max="180" step="10" value="60"></label>
+      <label class="for-paths"><span data-i18n="side_filter"></span>
+        <select id="m-side">
+          <option value="both" data-i18n="both"></option>
+          <option value="blue" data-i18n="blue_side"></option>
+          <option value="red" data-i18n="red_side"></option>
+        </select></label>
+      <label class="check for-paths"><input id="m-games" type="checkbox"><span data-i18n="show_games"></span></label>
+    </section>
+
+    <section class="macro-grid">
+      <aside class="panel" id="m-cards">
+        <h2 data-i18n="insights"></h2>
+        <div id="m-insights"></div>
+        <h2 data-i18n="implications"></h2>
+        <div id="m-implications"></div>
+      </aside>
+      <div class="panel map-panel">
+        <canvas id="map" width="640" height="640" aria-label="Summoner's Rift schematic"></canvas>
+        <div id="map-legend" class="legend"></div>
+        <div id="tooltip" class="tooltip" hidden></div>
+      </div>
+      <aside class="panel">
+        <h2 data-i18n="paths"></h2>
+        <div id="m-clusters"></div>
+        <h2 data-i18n="formation"></h2>
+        <div id="m-formation"></div>
+        <h2 data-i18n="lanes"></h2>
+        <div id="m-lanes"></div>
+      </aside>
+    </section>
+    <details class="panel">
+      <summary data-i18n="per_game"></summary>
+      <div id="m-table"></div>
+    </details>
+  </main>
+
+  <!-- ============================ 2 · DRAFT ============================ -->
+  <main id="tab-draft" class="tab">
+    <section class="controls row">
+      <span class="group-label" data-i18n="series"></span>
+      <label><span data-i18n="mode"></span>
+        <select id="d-mode"><option value="hard" data-i18n="hard"></option><option value="soft" data-i18n="soft"></option><option value="off" data-i18n="off"></option></select></label>
+      <label><span data-i18n="best_of"></span>
+        <select id="d-bo"><option>1</option><option selected>3</option><option>5</option></select></label>
+      <label><span data-i18n="our_side"></span>
+        <select id="d-side"><option value="blue" data-i18n="blue"></option><option value="red" data-i18n="red"></option></select></label>
+      <button id="d-new" data-i18n="new_series"></button>
+      <span class="sep"></span>
+      <label class="check"><input id="d-link" type="checkbox" checked><span data-i18n="link"></span></label>
+    </section>
+
+    <section class="draft-grid">
+      <div class="panel track-panel">
+        <div id="d-turn" class="turn"></div>
+        <div class="track">
+          <div id="d-blue" class="team-col blue"></div>
+          <div id="d-red" class="team-col red"></div>
+        </div>
+        <div class="row buttons">
+          <button id="d-undo" class="ghost" data-i18n="undo"></button>
+          <button id="d-skip" class="ghost" data-i18n="skip_ban"></button>
+          <button id="d-reset" class="ghost" data-i18n="reset_game"></button>
+          <span class="spacer"></span>
+          <label><span data-i18n="next_side"></span>
+            <select id="d-next-side"><option value="blue" data-i18n="blue"></option><option value="red" data-i18n="red"></option></select></label>
+          <button id="d-next" data-i18n="next_game"></button>
+        </div>
+        <div id="d-history"></div>
+      </div>
+
+      <div class="panel pool-panel">
+        <div class="row">
+          <input id="d-search" type="search" data-i18n-ph="search">
+          <div id="d-roles" class="chips"></div>
+        </div>
+        <div id="d-pool" class="pool"></div>
+      </div>
+
+      <div class="panel rec-panel">
+        <h2><span data-i18n="recs"></span> <span id="d-rec-for" class="muted"></span></h2>
+        <div class="row small">
+          <button id="d-apply-top" class="primary" data-i18n="apply_top"></button>
+          <label class="check"><input id="d-auto" type="checkbox"><span data-i18n="auto_them"></span></label>
+        </div>
+        <details class="small">
+          <summary data-i18n="search_settings"></summary>
+          <div class="row small">
+            <label><span data-i18n="depth"></span><input id="d-depth" type="number" min="1" max="8" value="4"></label>
+            <label><span data-i18n="beam"></span><input id="d-beam" type="number" min="1" max="16" value="6"></label>
+            <label><span data-i18n="width"></span><input id="d-width" type="number" min="1" max="30" value="10"></label>
+          </div>
+        </details>
+        <div id="d-stats" class="muted small"></div>
+        <ol id="d-recs" class="recs"></ol>
+        <h2 data-i18n="adjustments"></h2>
+        <div id="d-adj" class="small"></div>
+      </div>
+    </section>
+
+    <section class="comp-grid">
+      <div class="panel" id="d-comp-blue"></div>
+      <div class="panel" id="d-comp-red"></div>
+    </section>
+  </main>
+
+  <!-- ============================ 3 · SCENARIOS ============================ -->
+  <main id="tab-scenarios" class="tab">
+    <section class="sc-grid">
+      <div class="panel sc-setup">
+        <h2 data-i18n="sc_inputs"></h2>
+        <div id="sc-inputs" class="small"></div>
+        <h2 data-i18n="sc_generate"></h2>
+        <label class="block"><span data-i18n="sc_intent"></span><textarea id="sc-intent" rows="3" data-i18n-ph="sc_intent_ph"></textarea></label>
+        <div class="row">
+          <label><span data-i18n="sc_count"></span><select id="sc-count"><option>2</option><option selected>3</option><option>4</option></select></label>
+          <label><span data-i18n="as_effort"></span><select id="sc-effort"></select></label>
+        </div>
+        <div class="row sc-actions">
+          <button id="sc-ai" class="primary ai"><span data-i18n="sc_ai"></span></button>
+          <button id="sc-data"><span data-i18n="sc_data"></span></button>
+          <button id="sc-stop" class="ghost" hidden data-i18n="as_stop"></button>
+        </div>
+        <div id="sc-status" class="small" role="status"></div>
+      </div>
+      <div class="sc-main">
+        <div class="row sc-head">
+          <h2 data-i18n="sc_library"></h2><span id="sc-count-label" class="muted small"></span>
+          <span class="spacer"></span>
+          <button id="sc-simulate" class="primary" data-i18n="sc_simulate_selected"></button>
+          <button id="sc-clear" class="ghost" data-i18n="sc_clear"></button>
+        </div>
+        <div id="sc-empty" class="empty"></div>
+        <div id="sc-list" class="sc-cards"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============================ 4 · SIMULATE ============================ -->
+  <main id="tab-simulate" class="tab">
+    <section class="sim-grid">
+      <div class="panel sim-setup">
+        <h2 data-i18n="sim_pick"></h2>
+        <div id="sim-pick"></div>
+        <h2 data-i18n="sim_settings"></h2>
+        <div class="row">
+          <label><span data-i18n="sim_runs"></span><select id="sim-runs"><option>500</option><option selected>2000</option><option>5000</option></select></label>
+          <label><span data-i18n="sim_seed"></span><input id="sim-seed" type="number" value="2026"></label>
+        </div>
+        <label class="check"><input id="sim-sens" type="checkbox" checked><span data-i18n="sim_sens"></span></label>
+        <button id="sim-run" class="primary wide" data-i18n="sim_run"></button>
+        <div id="sim-inputs" class="small"></div>
+        <div class="note info small" data-i18n="sim_caveat"></div>
+      </div>
+      <div class="sim-main">
+        <div id="sim-empty" class="empty"></div>
+        <div id="sim-results" hidden>
+          <div id="sim-cards" class="sim-cards"></div>
+          <div class="panel"><h2 data-i18n="sim_gold"></h2><div id="sim-chart" class="chart"></div><div id="sim-legend" class="legend"></div></div>
+          <div class="sim-two">
+            <div class="panel"><h2 data-i18n="sim_phases"></h2><div id="sim-phases"></div></div>
+            <div class="panel"><h2 data-i18n="sim_tuning"></h2><div id="sim-tuning"></div></div>
+          </div>
+          <details class="panel"><summary data-i18n="sim_table"></summary><div id="sim-table"></div></details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <aside id="assist" aria-label="AI Assist">
+    <div class="as-head">
+      <div><h3 id="assist-title"></h3><div id="assist-status" class="assist-status"></div></div>
+      <button id="assist-close" class="ghost" data-i18n="close"></button>
+    </div>
+    <div class="as-tools">
+      <label><span data-i18n="as_effort"></span><select id="assist-effort"></select></label>
+      <button id="assist-clear" class="ghost" data-i18n="as_clear"></button>
+    </div>
+    <div id="assist-quick" class="chips"></div>
+    <div id="assist-empty" class="as-empty" data-i18n="as_empty"></div>
+    <div id="assist-msgs-macro" class="as-msgs"></div>
+    <div id="assist-msgs-draft" class="as-msgs" hidden></div>
+    <div id="assist-msgs-scenarios" class="as-msgs" hidden></div>
+    <div id="assist-msgs-simulate" class="as-msgs" hidden></div>
+    <form id="assist-form" class="as-form">
+      <textarea id="assist-input" rows="3" data-i18n-ph="as_placeholder"></textarea>
+      <div class="row">
+        <button id="assist-send" type="submit" data-i18n="as_send"></button>
+        <button id="assist-stop" type="button" class="ghost" hidden data-i18n="as_stop"></button>
+      </div>
+    </form>
+    <details class="as-foot">
+      <summary data-i18n="as_privacy"></summary>
+      <pre id="assist-ctx"></pre>
+    </details>
+  </aside>
+
+  <dialog id="bg-dialog" aria-labelledby="bg-title">
+    <div class="dlg-head"><h3 id="bg-title" data-i18n="bg_title"></h3><button id="bg-close" class="ghost" data-i18n="close"></button></div>
+    <div id="bg-body"></div>
+  </dialog>
+
+  <dialog id="settings-dialog" aria-labelledby="set-title">
+    <div class="dlg-head"><h3 id="set-title" data-i18n="set_title"></h3><button id="set-close" class="ghost" data-i18n="close"></button></div>
+    <form id="set-form" class="set-form" autocomplete="off">
+      <h4 data-i18n="set_ai"></h4>
+      <div id="set-source" class="set-source" role="status"></div>
+      <label class="block" for="set-key"><span data-i18n="set_key"></span></label>
+      <div class="set-keyrow">
+        <input id="set-key" type="password" spellcheck="false" autocomplete="off" aria-describedby="set-key-help">
+        <button id="set-show" type="button" class="ghost" data-i18n="set_show"></button>
+      </div>
+      <p id="set-key-help" class="small muted" data-i18n="set_key_help"></p>
+      <label class="block"><span data-i18n="set_model"></span><select id="set-model"></select></label>
+      <label class="check"><input id="set-remember" type="checkbox"><span data-i18n="set_remember"></span></label>
+      <p class="small muted set-indent" data-i18n="set_remember_help"></p>
+      <h4 class="set-sep" data-i18n="set_cost"></h4>
+      <div class="set-spend"><span id="set-spend"></span><button id="set-reset" type="button" class="ghost small" data-i18n="set_reset"></button></div>
+      <label class="block"><span data-i18n="set_budget"></span>
+        <span class="set-budget">$ <input id="set-budget" type="number" min="0.01" max="10000" step="0.5" inputmode="decimal" data-i18n-ph="set_budget_ph"></span></label>
+      <p class="small muted" data-i18n="set_budget_help"></p>
+      <div class="row set-actions">
+        <button id="set-save" type="submit" class="primary" data-i18n="set_save"></button>
+        <button id="set-test" type="button" data-i18n="set_test"></button>
+        <button id="set-deep" type="button" class="ghost" data-i18n="set_deep"></button>
+        <span class="spacer"></span>
+        <button id="set-remove" type="button" class="ghost danger" hidden data-i18n="set_remove"></button>
+      </div>
+      <div id="set-result" class="set-result" role="status" aria-live="polite"></div>
+      <p id="set-proxy" class="note small" hidden></p>
+      <div class="note info small" data-i18n="set_privacy"></div>
+    </form>
+  </dialog>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
