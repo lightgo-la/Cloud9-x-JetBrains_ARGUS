@@ -1,0 +1,8 @@
+//! ScenarioCore — strategic plans, a Monte-Carlo plan-comparison model and data-driven plan suggestions.
+
+pub mod plan;
+pub mod sim;
+pub mod suggest;
+
+pub use plan::Plan;
+pub use sim::{Comp, Opponent, SimInput, SimResult, Suggestion, sensitivity, simulate};

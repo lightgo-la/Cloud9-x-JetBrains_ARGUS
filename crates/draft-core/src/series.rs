@@ -1,0 +1,262 @@
+//! Best-of-N series with Fearless locks carried between games.
+
+use crate::champions::ChampionDb;
+use crate::champset::{ChampId, ChampSet};
+use crate::draft::{Action, DraftError, DraftState, NO_BAN, PRO_ORDER};
+use argus_domain::Side;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FearlessMode {
+    /// Every champion picked by either team is unavailable to both for the rest of the series.
+    Hard,
+    /// A team cannot re-pick its own previous champions.
+    Soft,
+    Off,
+}
+
+impl FearlessMode {
+    pub fn parse(s: &str) -> Option<FearlessMode> {
+        match s.to_ascii_lowercase().as_str() {
+            "hard" => Some(FearlessMode::Hard),
+            "soft" => Some(FearlessMode::Soft),
+            "off" | "none" => Some(FearlessMode::Off),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct GameRecord {
+    pub number: usize,
+    pub us_side: Side,
+    pub us_picks: Vec<ChampId>,
+    pub them_picks: Vec<ChampId>,
+    pub us_bans: Vec<ChampId>,
+    pub them_bans: Vec<ChampId>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LockInfo {
+    pub champ: ChampId,
+    pub game: usize,
+    /// True if *we* played it.
+    pub by_us: bool,
+    /// Which teams can no longer pick it.
+    pub locked_us: bool,
+    pub locked_them: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Series {
+    pub mode: FearlessMode,
+    pub best_of: u8,
+    pub games: Vec<GameRecord>,
+    pub us_side: Side,
+    pub draft: DraftState,
+    /// Moves of the current game (`NO_BAN` = skipped ban), for undo.
+    history: Vec<ChampId>,
+}
+
+impl Series {
+    pub fn new(mode: FearlessMode, best_of: u8, us_side: Side) -> Series {
+        let mut s = Series { mode, best_of: best_of.max(1), games: Vec::new(), us_side, draft: DraftState::new([ChampSet::EMPTY; 2]), history: Vec::new() };
+        s.draft = DraftState::new(s.locks_by_side());
+        s
+    }
+
+    pub fn game_number(&self) -> usize {
+        self.games.len() + 1
+    }
+
+    fn used(&self, us: bool) -> ChampSet {
+        self.games.iter().flat_map(|g| if us { &g.us_picks } else { &g.them_picks }).copied().collect()
+    }
+
+    /// (locked for us, locked for them).
+    pub fn locks(&self) -> (ChampSet, ChampSet) {
+        match self.mode {
+            FearlessMode::Off => (ChampSet::EMPTY, ChampSet::EMPTY),
+            FearlessMode::Soft => (self.used(true), self.used(false)),
+            FearlessMode::Hard => {
+                let all = self.used(true) | self.used(false);
+                (all, all)
+            }
+        }
+    }
+
+    fn locks_by_side(&self) -> [ChampSet; 2] {
+        let (us, them) = self.locks();
+        match self.us_side {
+            Side::Blue => [us, them],
+            Side::Red => [them, us],
+        }
+    }
+
+    pub fn lock_info(&self) -> Vec<LockInfo> {
+        let (lu, lt) = self.locks();
+        let mut out = Vec::new();
+        for g in &self.games {
+            for (picks, by_us) in [(&g.us_picks, true), (&g.them_picks, false)] {
+                for &c in picks {
+                    out.push(LockInfo { champ: c, game: g.number, by_us, locked_us: lu.contains(c), locked_them: lt.contains(c) });
+                }
+            }
+        }
+        out
+    }
+
+    pub fn us_turn(&self) -> Option<bool> {
+        self.draft.current().map(|(s, _)| s == self.us_side)
+    }
+
+    pub fn apply(&mut self, db: &ChampionDb, id: ChampId) -> Result<(), DraftError> {
+        self.draft.apply_checked(db, id)?;
+        self.history.push(id);
+        Ok(())
+    }
+
+    pub fn skip_ban(&mut self) -> Result<(), DraftError> {
+        self.draft.skip_ban()?;
+        self.history.push(NO_BAN);
+        Ok(())
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if self.history.pop().is_none() {
+            return false;
+        }
+        let mut d = DraftState::new(self.locks_by_side());
+        for &id in &self.history {
+            if id == NO_BAN {
+                let _ = d.skip_ban();
+            } else {
+                d.apply_unchecked(id);
+            }
+        }
+        self.draft = d;
+        true
+    }
+
+    pub fn reset_game(&mut self) {
+        self.history.clear();
+        self.draft = DraftState::new(self.locks_by_side());
+    }
+
+    /// Records the finished game and starts the next one with updated locks.
+    pub fn finish_game(&mut self, next_us_side: Side) -> Result<(), DraftError> {
+        if !self.draft.is_complete() {
+            return Err(DraftError::GameNotComplete);
+        }
+        if self.games.len() + 1 >= self.best_of as usize {
+            return Err(DraftError::SeriesOver);
+        }
+        let us = self.us_side;
+        let bans = |side: Side| self.draft.bans_of(side).into_iter().filter(|&b| b != NO_BAN).collect();
+        self.games.push(GameRecord {
+            number: self.games.len() + 1,
+            us_side: us,
+            us_picks: self.draft.picks(us).to_vec(),
+            them_picks: self.draft.picks(us.other()).to_vec(),
+            us_bans: bans(us),
+            them_bans: bans(us.other()),
+        });
+        self.us_side = next_us_side;
+        self.reset_game();
+        Ok(())
+    }
+
+    pub fn history(&self) -> &[ChampId] {
+        &self.history
+    }
+
+    pub fn step_labels() -> Vec<(Side, Action)> {
+        PRO_ORDER.to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn full_game(db: &ChampionDb, s: &mut Series, names: [&str; 20]) {
+        for n in names {
+            s.apply(db, db.lookup(n).unwrap()).unwrap_or_else(|e| panic!("{n}: {e}"));
+        }
+        assert!(s.draft.is_complete());
+    }
+
+    const G1: [&str; 20] = [
+        "Azir", "Rell", "Vi", "Jinx", "Orianna", "Sejuani", // bans
+        "Caitlyn", "Ahri", "Graves", "K'Sante", "Nautilus", "Gnar", // picks 1-6
+        "Kalista", "Lulu", "Varus", "Braum", // bans
+        "Thresh", "Syndra", "Xin Zhao", "Ezreal", // picks 7-10
+    ];
+
+    #[test]
+    fn hard_fearless_locks_both_teams() {
+        let db = ChampionDb::builtin();
+        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue);
+        full_game(&db, &mut s, G1);
+        s.finish_game(Side::Red).unwrap();
+        let (us, them) = s.locks();
+        assert_eq!(us.len(), 10);
+        assert_eq!(us, them);
+        // Game 1's bans are free again; picks are not.
+        assert!(!us.contains(db.lookup("Azir").unwrap()));
+        let cait = db.lookup("Caitlyn").unwrap();
+        assert!(us.contains(cait));
+        // We are red now: blue bans first and cannot even ban Caitlyn.
+        assert_eq!(s.draft.locked[0], s.draft.locked[1]);
+        assert!(matches!(s.apply(&db, cait), Err(DraftError::Locked { .. })));
+        assert_eq!(s.lock_info().len(), 10);
+    }
+
+    #[test]
+    fn soft_fearless_locks_only_own_picks() {
+        let db = ChampionDb::builtin();
+        let mut s = Series::new(FearlessMode::Soft, 5, Side::Blue);
+        full_game(&db, &mut s, G1);
+        s.finish_game(Side::Blue).unwrap();
+        let cait = db.lookup("Caitlyn").unwrap(); // our pick in game 1
+        let ahri = db.lookup("Ahri").unwrap(); // their pick
+        let (us, them) = s.locks();
+        assert!(us.contains(cait) && !them.contains(cait));
+        assert!(them.contains(ahri) && !us.contains(ahri));
+        // We (blue) may ban our own used champion — the opponent could still take it.
+        s.apply(&db, cait).unwrap();
+        // Red bans; then at our first pick, Ahri is available to us.
+        s.apply(&db, db.lookup("Rell").unwrap()).unwrap();
+        for n in ["Vi", "Jinx", "Orianna", "Sejuani"] {
+            s.apply(&db, db.lookup(n).unwrap()).unwrap();
+        }
+        s.apply(&db, ahri).unwrap();
+    }
+
+    #[test]
+    fn undo_and_series_end() {
+        let db = ChampionDb::builtin();
+        let mut s = Series::new(FearlessMode::Hard, 2, Side::Blue);
+        s.apply(&db, db.lookup("Azir").unwrap()).unwrap();
+        s.skip_ban().unwrap();
+        assert_eq!(s.draft.step, 2);
+        assert!(s.undo());
+        assert_eq!(s.draft.step, 1);
+        assert!(s.undo());
+        assert!(!s.undo());
+        assert_eq!(s.finish_game(Side::Red), Err(DraftError::GameNotComplete));
+        full_game(&db, &mut s, G1);
+        s.finish_game(Side::Red).unwrap();
+        assert_eq!(s.game_number(), 2);
+        // Game 2 of a Bo2 is the last one.
+        let g2: Vec<&str> = vec![
+            "Azir", "Rell", "Vi", "Jinx", "Orianna", "Sejuani", "Jhin", "Taliyah", "Lee Sin", "Ornn", "Rakan", "Renekton", "Kalista", "Lulu", "Varus", "Braum",
+            "Alistar", "Kindred", "Viktor", "Aphelios",
+        ];
+        for n in g2 {
+            s.apply(&db, db.lookup(n).unwrap()).unwrap_or_else(|e| panic!("{n}: {e}"));
+        }
+        assert_eq!(s.finish_game(Side::Blue), Err(DraftError::SeriesOver));
+    }
+}

@@ -1,0 +1,33 @@
+{
+  "files": [
+    "ARGUS-S12-G1.json",
+    "ARGUS-S12-G2.json",
+    "ARGUS-S12-G3.json",
+    "ARGUS-S12-G4.json",
+    "ARGUS-S12-G5.json",
+    "ARGUS-S12-G6.json",
+    "ARGUS-S12-G7.json",
+    "ARGUS-S12-G8.json",
+    "ARGUS-S13-G1.json",
+    "ARGUS-S13-G2.json",
+    "ARGUS-S13-G3.json",
+    "ARGUS-S13-G4.json",
+    "ARGUS-S13-G5.json",
+    "ARGUS-S13-G6.json",
+    "ARGUS-S13-G7.json",
+    "ARGUS-S13-G8.json",
+    "ARGUS-S23-G1.json",
+    "ARGUS-S23-G2.json",
+    "ARGUS-S23-G3.json",
+    "ARGUS-S23-G4.json",
+    "ARGUS-S23-G5.json",
+    "ARGUS-S23-G6.json",
+    "ARGUS-S23-G7.json",
+    "ARGUS-S23-G8.json"
+  ],
+  "games_per_pair": 8,
+  "generated_by": "argus gen",
+  "note": "Synthetic matches with planted team tendencies — not real match data.",
+  "riot_sample": "riot/ARGUS-S12-G1-riot.json",
+  "seed": 2026
+}

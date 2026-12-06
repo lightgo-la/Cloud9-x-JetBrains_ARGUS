@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+argus-domain = { path = "crates/argus-domain" }
+macro-core = { path = "crates/macro-core" }
+draft-core = { path = "crates/draft-core" }
+argus-sim = { path = "crates/argus-sim" }
+scenario-core = { path = "crates/scenario-core" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[profile.release-wasm]
+inherits = "release"
+opt-level = "s"
+
+[workspace.lints.clippy]
+# Parallel-array loops (attrs[k], counts[i], ...) read better with an index.
+needless_range_loop = "allow"
+
+# QC/QA runs: optimised, but with overflow checks and debug assertions so they can fail loudly.
+[profile.qa]
+inherits = "release"
+lto = false
+codegen-units = 16
+overflow-checks = true
+debug-assertions = true

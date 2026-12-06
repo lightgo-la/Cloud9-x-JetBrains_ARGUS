@@ -1,0 +1,20 @@
+[package]
+name = "argus-qa"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "argus-qa"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+argus-domain.workspace = true
+macro-core.workspace = true
+draft-core.workspace = true
+argus-sim.workspace = true
+
+[lints]
+workspace = true

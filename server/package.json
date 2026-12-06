@@ -1,0 +1,13 @@
+{
+  "name": "argus-server",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Static server for web/ plus the ARGUS Assist endpoint (Claude API via the official SDK). The API key stays on this server.",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0"
+  }
+}

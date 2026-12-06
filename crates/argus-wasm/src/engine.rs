@@ -1,0 +1,584 @@
+//! Platform-independent facade over MacroCore + DraftCore.
+//! Small structured results are JSON strings; large numeric results are
+//! written into owned `Vec<f32>` buffers that JS views in place.
+
+use argus_domain::adapter::parse_any;
+use argus_domain::{MatchTimeline, Monster, Role, Side};
+use draft_core::eval::{Adjustment, CompReport, report, weights_vs};
+use draft_core::search::{SearchConfig, recommend};
+use draft_core::series::FearlessMode;
+use draft_core::{Action, ChampId, ChampionDb, OpponentTendency, Series, TeamContext};
+use macro_core::heatmap::{CELLS, GRID, objective_vision, position_density};
+use macro_core::{Tendency, team_games, team_profile, teams};
+use serde_json::{Value, json};
+
+pub struct Engine {
+    matches: Vec<MatchTimeline>,
+    db: ChampionDb,
+    series: Series,
+    us_team: Option<String>,
+    them_team: Option<String>,
+    link: bool,
+    us_ctx: TeamContext,
+    them_ctx: TeamContext,
+    opp_tendency: Option<OpponentTendency>,
+    adjustments: Vec<Adjustment>,
+    heat: Vec<f32>,
+    tracks: Vec<f32>,
+}
+
+impl Default for Engine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn to_opponent(t: &Tendency) -> OpponentTendency {
+    let gank_top = if t.ganks_reliable { t.gank_share[0] } else { 0.0 };
+    OpponentTendency { early_aggression: t.early_aggression, split_131: t.split_131, split_14: t.split_14, gank_top }
+}
+
+fn parse_side(s: &str) -> Result<Side, String> {
+    Side::parse(s).ok_or_else(|| format!("unknown side {s:?}"))
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        Engine {
+            matches: Vec::new(),
+            db: ChampionDb::builtin(),
+            series: Series::new(FearlessMode::Hard, 5, Side::Blue),
+            us_team: None,
+            them_team: None,
+            link: true,
+            us_ctx: TeamContext::default(),
+            them_ctx: TeamContext::default(),
+            opp_tendency: None,
+            adjustments: Vec::new(),
+            heat: vec![0.0; CELLS],
+            tracks: Vec::new(),
+        }
+    }
+
+    // ------------------------------------------------------------------ data
+
+    fn summary(m: &MatchTimeline) -> Value {
+        json!({
+            "match_id": m.match_id, "source": m.source, "teams": m.teams,
+            "duration_s": m.duration / 1000, "positions": m.position_count(),
+            "events": m.events.len(), "sample_interval_ms": m.sample_interval_ms(),
+        })
+    }
+
+    /// Parses any supported format. A match with the same id replaces the old one.
+    pub fn load_match(&mut self, raw: &str) -> Result<String, String> {
+        let m = parse_any(raw).map_err(|e| e.to_string())?;
+        let s = Self::summary(&m);
+        let replaced = if let Some(i) = self.matches.iter().position(|x| x.match_id == m.match_id) {
+            self.matches[i] = m;
+            true
+        } else {
+            self.matches.push(m);
+            false
+        };
+        self.refresh_contexts();
+        let mut s = s;
+        s["replaced"] = json!(replaced);
+        Ok(s.to_string())
+    }
+
+    pub fn clear_matches(&mut self) {
+        self.matches.clear();
+        self.refresh_contexts();
+    }
+
+    pub fn matches_json(&self) -> String {
+        Value::Array(self.matches.iter().map(Self::summary).collect()).to_string()
+    }
+
+    pub fn teams_json(&self) -> String {
+        serde_json::to_string(&teams(&self.matches)).unwrap()
+    }
+
+    pub fn profile_json(&self, team: &str) -> Result<String, String> {
+        let mut p = team_profile(&self.matches, team).ok_or_else(|| format!("no games for team {team:?}"))?;
+        // Tracks travel through the zero-copy buffer instead.
+        p.jungle.per_game.iter_mut().for_each(|g| g.track.clear());
+        p.jungle.clusters.iter_mut().for_each(|c| c.track.clear());
+        p.dragon_vision.per_game.clear();
+        Ok(serde_json::to_string(&p).unwrap())
+    }
+
+    // ------------------------------------------------------- zero-copy buffers
+
+    pub fn heat(&self) -> &[f32] {
+        &self.heat
+    }
+    pub fn tracks(&self) -> &[f32] {
+        &self.tracks
+    }
+
+    /// `monster`: "all" | "dragon" | "grubs" | "herald" | "baron".
+    pub fn compute_ward_heatmap(&mut self, team: &str, monster: &str, window_s: u32) -> Result<String, String> {
+        let monster = match monster {
+            "all" | "" => None,
+            m => Some(Monster::parse(m).ok_or_else(|| format!("unknown objective {m:?}"))?),
+        };
+        let games = team_games(&self.matches, team);
+        if games.is_empty() {
+            return Err(format!("no games for team {team:?}"));
+        }
+        let mut r = objective_vision(&games, monster, window_s.max(1) * 1000, &mut self.heat);
+        r.per_game.clear();
+        let mut v = serde_json::to_value(&r).unwrap();
+        v["grid"] = json!(GRID);
+        Ok(v.to_string())
+    }
+
+    pub fn compute_position_heatmap(&mut self, team: &str, role: &str, from_s: u32, to_s: u32) -> Result<String, String> {
+        let role = Role::parse(role).ok_or_else(|| format!("unknown role {role:?}"))?;
+        let games = team_games(&self.matches, team);
+        if games.is_empty() {
+            return Err(format!("no games for team {team:?}"));
+        }
+        let n = position_density(&games, role, from_s * 1000, to_s * 1000, 2_000, &mut self.heat);
+        let peak = self.heat.iter().copied().fold(0.0, f32::max);
+        Ok(json!({"samples": n, "peak": peak, "grid": GRID}).to_string())
+    }
+
+    /// Fills the track buffer with `[x0, y0, x1, y1, ...]` for each path cluster's mean
+    /// track followed by every game's own track; returns the index.
+    pub fn compute_tracks(&mut self, team: &str) -> Result<String, String> {
+        let games = team_games(&self.matches, team);
+        if games.is_empty() {
+            return Err(format!("no games for team {team:?}"));
+        }
+        let r = macro_core::jungle::analyze(&games);
+        self.tracks.clear();
+        let mut index = Vec::new();
+        let mut push = |tracks: &mut Vec<f32>, kind: &str, label: &str, side: Side, count: usize, pts: &[argus_domain::Coord]| {
+            let offset = tracks.len();
+            for p in pts {
+                tracks.push(p.x);
+                tracks.push(p.y);
+            }
+            index.push(json!({"kind": kind, "label": label, "side": side, "count": count, "offset": offset, "points": pts.len()}));
+        };
+        for c in &r.clusters {
+            push(&mut self.tracks, "cluster", &c.signature, c.side, c.count, &c.track);
+        }
+        for g in &r.per_game {
+            push(&mut self.tracks, "game", &g.match_id, g.side, 1, &g.track);
+        }
+        Ok(json!({"step_s": macro_core::jungle::PATH_STEP_MS / 1000, "tracks": index, "low_resolution": r.low_resolution}).to_string())
+    }
+
+    // ----------------------------------------------------------------- draft
+
+    pub fn champions_json(&self) -> String {
+        let v: Vec<Value> = self
+            .db
+            .champions()
+            .iter()
+            .map(|c| {
+                let roles: Vec<&str> = Role::ALL.iter().filter(|r| c.plays(**r)).map(|r| r.as_str()).collect();
+                json!({"id": c.id, "name": c.name, "key": c.key, "roles": roles, "attrs": c.attrs})
+            })
+            .collect();
+        json!({"attrs": draft_core::champions::ATTR_NAMES, "champions": v}).to_string()
+    }
+
+    pub fn series_new(&mut self, mode: &str, best_of: u8, us_side: &str) -> Result<String, String> {
+        let mode = FearlessMode::parse(mode).ok_or_else(|| format!("unknown fearless mode {mode:?}"))?;
+        self.series = Series::new(mode, best_of, parse_side(us_side)?);
+        Ok(self.draft_state_json())
+    }
+
+    /// Selects which loaded teams are "us" and "them" for comfort picks and the macro→draft link.
+    pub fn set_teams(&mut self, us: &str, them: &str, link: bool) -> String {
+        let pick = |s: &str| (!s.is_empty()).then(|| s.to_string());
+        self.us_team = pick(us);
+        self.them_team = pick(them);
+        self.link = link;
+        self.refresh_contexts();
+        self.draft_state_json()
+    }
+
+    // ------------------------------------------------------------ scenarios
+
+    fn opponent_model(&self) -> (scenario_core::Opponent, Option<String>, usize) {
+        let Some(team) = &self.them_team else { return (scenario_core::Opponent::default(), None, 0) };
+        let Some(p) = team_profile(&self.matches, team) else { return (scenario_core::Opponent::default(), None, 0) };
+        let t = &p.tendency;
+        let o = scenario_core::Opponent {
+            topside_rate: t.topside_start_rate,
+            invade_rate: t.invade_rate,
+            gank_share: t.gank_share,
+            mean_first_gank_s: t.mean_first_gank_s,
+            dragon_wards_per_window: t.dragon_wards_per_window,
+            lane_swap_rate: t.lane_swap_rate,
+            formation: [t.split_131, t.split_14, t.grouped],
+            early_aggression: t.early_aggression,
+            ganks_reliable: t.ganks_reliable,
+        };
+        (o, Some(p.team), p.games)
+    }
+
+    /// Per-role attributes of one side's current picks (neutral 2.5 for roles not picked yet).
+    fn comp_of(&self, side: Side) -> (scenario_core::Comp, Vec<Value>) {
+        let picks = self.series.draft.picks(side);
+        let mut comp = scenario_core::Comp::neutral();
+        let mut used = Vec::new();
+        let ctx = TeamContext::default();
+        let assigned: Vec<(Role, ChampId)> = match report(&self.db, picks, &ctx, None).roles {
+            Some(r) => r,
+            // Role conflict: fill roles in pick order so every champion still counts.
+            None => picks.iter().enumerate().map(|(i, &c)| (Role::from_index(i), c)).collect(),
+        };
+        for (role, c) in assigned {
+            comp.roles[role.index()] = self.db.get(c).attrs;
+            comp.known[role.index()] = true;
+            used.push(json!({"role": role, "champion": self.db.get(c).name}));
+        }
+        (comp, used)
+    }
+
+    fn sim_base(&self) -> (scenario_core::SimInput, Value) {
+        let (opponent, team, games) = self.opponent_model();
+        let us_side = self.series.us_side;
+        let (us, us_used) = self.comp_of(us_side);
+        let (them, them_used) = self.comp_of(us_side.other());
+        let info = json!({
+            "opponent_team": team, "opponent_games": games, "opponent": opponent,
+            "our_team": self.us_team, "draft_game": self.series.game_number(), "draft_step": self.series.draft.step,
+            "our_picks": us_used, "their_picks": them_used,
+            "neutral_roles": {"us": us.known.iter().filter(|k| !**k).count(), "them": them.known.iter().filter(|k| !**k).count()},
+        });
+        (scenario_core::SimInput { us, them, opponent, plan: scenario_core::Plan::default(), runs: 2000, seed: 2026 }, info)
+    }
+
+    /// Inputs the scenario tools would use right now (opponent tendencies, both comps).
+    pub fn scenario_inputs_json(&self) -> String {
+        self.sim_base().1.to_string()
+    }
+
+    /// Three data-driven plans (no AI).
+    pub fn scenario_suggest_json(&self) -> String {
+        let (base, info) = self.sim_base();
+        let s = scenario_core::suggest::suggest(&base.opponent, &base.us, &base.them);
+        json!({"inputs": info, "scenarios": s}).to_string()
+    }
+
+    /// `{"plans":[{"id":..,"plan":{..}}], "runs":2000, "seed":2026, "sensitivity":true}` → results per plan plus
+    /// the default plan as baseline (same seed, so deltas are paired).
+    pub fn simulate_json(&self, request: &str) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Item {
+            id: String,
+            plan: scenario_core::Plan,
+        }
+        #[derive(serde::Deserialize)]
+        struct Req {
+            plans: Vec<Item>,
+            #[serde(default)]
+            runs: Option<u32>,
+            #[serde(default)]
+            seed: Option<u64>,
+            #[serde(default)]
+            sensitivity: bool,
+        }
+        let req: Req = serde_json::from_str(request).map_err(|e| format!("invalid simulation request: {e}"))?;
+        if req.plans.is_empty() || req.plans.len() > 6 {
+            return Err("simulate 1-6 plans at a time".into());
+        }
+        let (mut base, info) = self.sim_base();
+        base.runs = req.runs.unwrap_or(2000).clamp(100, 20_000);
+        base.seed = req.seed.unwrap_or(2026);
+        let baseline = scenario_core::simulate(&base);
+        let results: Vec<Value> = req
+            .plans
+            .iter()
+            .map(|it| {
+                let inp = scenario_core::SimInput { plan: it.plan, ..base.clone() };
+                let r = scenario_core::simulate(&inp);
+                let suggestions: Vec<_> = if req.sensitivity {
+                    scenario_core::sensitivity(&inp, (base.runs / 2).max(400)).into_iter().filter(|s| s.delta > 0.0).take(3).collect()
+                } else {
+                    Vec::new()
+                };
+                json!({"id": it.id, "plan": it.plan, "result": r, "delta_win": r.win_rate - baseline.win_rate, "suggestions": suggestions})
+            })
+            .collect();
+        Ok(json!({"inputs": info, "runs": base.runs, "seed": base.seed, "baseline": baseline, "results": results, "phases": scenario_core::sim::PHASES}).to_string())
+    }
+
+    /// Read-only: how drafting against `team` would re-weight our composition.
+    pub fn adjustments_json(&self, team: &str) -> Result<String, String> {
+        let p = team_profile(&self.matches, team).ok_or_else(|| format!("no games for team {team:?}"))?;
+        let opp = to_opponent(&p.tendency);
+        let (weights, adjustments) = weights_vs(&opp);
+        Ok(json!({"team": p.team, "tendency": opp, "weights": weights, "adjustments": adjustments}).to_string())
+    }
+
+    fn comfort_for(&self, team: &Option<String>) -> (Vec<f32>, Option<Tendency>) {
+        let Some(team) = team else { return (Vec::new(), None) };
+        let Some(p) = team_profile(&self.matches, team) else { return (Vec::new(), None) };
+        let mut comfort = vec![0.0; self.db.len()];
+        for c in &p.champion_pool {
+            if let Some(id) = self.db.lookup(&c.champion) {
+                comfort[id as usize] = (comfort[id as usize] + c.games as f32 / 3.0).min(1.0);
+            }
+        }
+        (comfort, Some(p.tendency))
+    }
+
+    fn refresh_contexts(&mut self) {
+        let (us_comfort, us_t) = self.comfort_for(&self.us_team);
+        let (them_comfort, them_t) = self.comfort_for(&self.them_team);
+        self.opp_tendency = them_t.as_ref().map(to_opponent);
+        let (us_w, adj) = match (&self.opp_tendency, self.link) {
+            (Some(t), true) => weights_vs(t),
+            _ => (Default::default(), Vec::new()),
+        };
+        let them_w = match (&us_t, self.link) {
+            (Some(t), true) => weights_vs(&to_opponent(t)).0,
+            _ => Default::default(),
+        };
+        self.adjustments = adj;
+        self.us_ctx = TeamContext { weights: us_w, comfort: us_comfort };
+        self.them_ctx = TeamContext { weights: them_w, comfort: them_comfort };
+    }
+
+    fn ctx_by_side(&self) -> (&TeamContext, &TeamContext) {
+        match self.series.us_side {
+            Side::Blue => (&self.us_ctx, &self.them_ctx),
+            Side::Red => (&self.them_ctx, &self.us_ctx),
+        }
+    }
+
+    fn comp(&self, side: Side) -> CompReport {
+        let us = side == self.series.us_side;
+        let ctx = if us { &self.us_ctx } else { &self.them_ctx };
+        let opp = if us && self.link { self.opp_tendency.as_ref() } else { None };
+        report(&self.db, self.series.draft.picks(side), ctx, opp)
+    }
+
+    pub fn draft_state_json(&self) -> String {
+        let d = &self.series.draft;
+        let steps: Vec<Value> = draft_core::PRO_ORDER
+            .iter()
+            .enumerate()
+            .map(|(i, (side, action))| {
+                let champ = (i < d.step as usize && d.seq[i] != draft_core::draft::NO_BAN).then(|| d.seq[i]);
+                json!({"side": side, "action": action, "champ": champ, "done": i < d.step as usize})
+            })
+            .collect();
+        let current = d.current().map(|(side, action)| json!({"side": side, "action": action, "us": side == self.series.us_side}));
+        let (lu, lt) = self.series.locks();
+        let us = self.series.us_side;
+        json!({
+            "game": self.series.game_number(),
+            "best_of": self.series.best_of,
+            "mode": self.series.mode,
+            "us_side": us,
+            "us_team": self.us_team, "them_team": self.them_team, "link": self.link,
+            "step": d.step,
+            "complete": d.is_complete(),
+            "current": current,
+            "steps": steps,
+            "banned": (d.bans[0] | d.bans[1]),
+            "picked": {"blue": d.picks(Side::Blue), "red": d.picks(Side::Red)},
+            "locked": {"us": lu, "them": lt},
+            "lock_info": self.series.lock_info(),
+            "games": self.series.games,
+            "comps": {"blue": self.comp(Side::Blue), "red": self.comp(Side::Red)},
+            "opponent_tendency": self.opp_tendency,
+            "adjustments": self.adjustments,
+            "can_undo": !self.series.history().is_empty(),
+            "series_over": d.is_complete() && self.series.game_number() >= self.series.best_of as usize,
+        })
+        .to_string()
+    }
+
+    pub fn draft_apply(&mut self, id: u32) -> Result<String, String> {
+        let id = ChampId::try_from(id).map_err(|_| "unknown champion".to_string())?;
+        self.series.apply(&self.db, id).map_err(|e| e.to_string())?;
+        Ok(self.draft_state_json())
+    }
+
+    pub fn draft_apply_name(&mut self, name: &str) -> Result<String, String> {
+        let id = self.db.lookup(name).ok_or_else(|| format!("unknown champion {name:?}"))?;
+        self.draft_apply(id as u32)
+    }
+
+    pub fn draft_skip_ban(&mut self) -> Result<String, String> {
+        self.series.skip_ban().map_err(|e| e.to_string())?;
+        Ok(self.draft_state_json())
+    }
+
+    pub fn draft_undo(&mut self) -> String {
+        self.series.undo();
+        self.draft_state_json()
+    }
+
+    pub fn draft_reset(&mut self) -> String {
+        self.series.reset_game();
+        self.draft_state_json()
+    }
+
+    pub fn draft_next_game(&mut self, us_side: &str) -> Result<String, String> {
+        self.series.finish_game(parse_side(us_side)?).map_err(|e| e.to_string())?;
+        Ok(self.draft_state_json())
+    }
+
+    pub fn recommend_json(&self, depth: u8, beam: u8, width: u8) -> Result<String, String> {
+        let (blue, red) = self.ctx_by_side();
+        let cfg = SearchConfig { depth: depth.clamp(1, 8), beam: beam.clamp(1, 16), root_width: width.clamp(1, 30) };
+        let r = recommend(&self.db, blue, red, &self.series.draft, cfg).ok_or("draft is complete")?;
+        let mut v = serde_json::to_value(&r).unwrap();
+        v["us"] = json!(r.side == self.series.us_side);
+        v["is_ban"] = json!(r.action == Action::Ban);
+        Ok(v.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine_with_league() -> Engine {
+        let mut e = Engine::new();
+        for g in argus_sim::sample_league(4, 5) {
+            e.load_match(&serde_json::to_string(&g.doc).unwrap()).unwrap();
+        }
+        e
+    }
+
+    #[test]
+    fn macro_api_fills_buffers() {
+        let mut e = engine_with_league();
+        let teams: Value = serde_json::from_str(&e.teams_json()).unwrap();
+        assert_eq!(teams.as_array().unwrap().len(), 3);
+        let v: Value = serde_json::from_str(&e.compute_ward_heatmap("Red Lynx", "dragon", 60).unwrap()).unwrap();
+        assert!(v["windows"].as_u64().unwrap() > 0);
+        let sum: f32 = e.heat().iter().sum();
+        assert!((sum - v["wards_per_window"].as_f64().unwrap() as f32).abs() < 1e-3);
+        let t: Value = serde_json::from_str(&e.compute_tracks("Red Lynx").unwrap()).unwrap();
+        let last = t["tracks"].as_array().unwrap().last().unwrap();
+        let end = last["offset"].as_u64().unwrap() as usize + 2 * last["points"].as_u64().unwrap() as usize;
+        assert_eq!(end, e.tracks().len());
+        let p: Value = serde_json::from_str(&e.profile_json("red lynx").unwrap()).unwrap();
+        assert_eq!(p["games"], 8);
+        assert!(p["jungle"]["per_game"][0]["track"].as_array().unwrap().is_empty());
+        assert!(e.compute_ward_heatmap("Nobody", "all", 60).is_err());
+        assert!(e.compute_ward_heatmap("Red Lynx", "atakhan", 60).is_err());
+    }
+
+    #[test]
+    fn same_match_id_replaces() {
+        let mut e = Engine::new();
+        let g = &argus_sim::sample_league(1, 1)[0];
+        let raw = serde_json::to_string(&g.doc).unwrap();
+        let a: Value = serde_json::from_str(&e.load_match(&raw).unwrap()).unwrap();
+        let b: Value = serde_json::from_str(&e.load_match(&raw).unwrap()).unwrap();
+        assert_eq!((a["replaced"].as_bool(), b["replaced"].as_bool()), (Some(false), Some(true)));
+        assert_eq!(serde_json::from_str::<Value>(&e.matches_json()).unwrap().as_array().unwrap().len(), 1);
+        assert!(e.load_match("not json").is_err());
+    }
+
+    #[test]
+    fn closed_loop_changes_weights_and_warnings() {
+        let mut e = engine_with_league();
+        let off: Value = serde_json::from_str(&e.set_teams("Team Azure", "Red Lynx", false)).unwrap();
+        assert!(off["adjustments"].as_array().unwrap().is_empty());
+        let on: Value = serde_json::from_str(&e.set_teams("Team Azure", "Red Lynx", true)).unwrap();
+        let codes: Vec<&str> = on["adjustments"].as_array().unwrap().iter().map(|a| a["code"].as_str().unwrap()).collect();
+        assert!(codes.contains(&"early_weight") && codes.contains(&"side_weight"), "{codes:?}");
+        assert!(on["opponent_tendency"]["gank_top"].as_f64().unwrap() > 0.4);
+    }
+
+    #[test]
+    fn opponent_match_history_drives_first_bans() {
+        let mut e = engine_with_league();
+        e.series_new("hard", 3, "blue").unwrap();
+        let pool: Vec<String> = team_profile(&e.matches, "Red Lynx").unwrap().champion_pool.iter().map(|c| c.champion.clone()).collect();
+        let names = |e: &Engine| -> Vec<String> {
+            let r: Value = serde_json::from_str(&e.recommend_json(4, 6, 10).unwrap()).unwrap();
+            r["recs"].as_array().unwrap().iter().take(3).map(|x| e.db.get(x["champ"].as_u64().unwrap() as u8).name.clone()).collect()
+        };
+        e.set_teams("Team Azure", "Red Lynx", false);
+        let with_history = names(&e);
+        // Comfort is a bonus, not an override: the #1 ban and most of the top 3 come from what they actually play.
+        assert!(pool.contains(&with_history[0]), "top ban {with_history:?} not from Red Lynx pool {pool:?}");
+        assert!(with_history.iter().filter(|n| pool.contains(n)).count() >= 2, "{with_history:?} vs {pool:?}");
+        e.set_teams("Team Azure", "", false);
+        let without = names(&e);
+        assert_ne!(with_history, without, "opponent history should change the bans");
+    }
+
+    #[test]
+    fn scenario_tools_use_scouting_and_draft() {
+        let mut e = engine_with_league();
+        e.set_teams("Team Azure", "Red Lynx", true);
+        let inputs: Value = serde_json::from_str(&e.scenario_inputs_json()).unwrap();
+        assert_eq!(inputs["opponent_team"], "Red Lynx");
+        assert!(inputs["opponent"]["gank_share"][0].as_f64().unwrap() > 0.4);
+        assert_eq!(inputs["neutral_roles"]["us"], 5, "no picks yet");
+        let s: Value = serde_json::from_str(&e.scenario_suggest_json()).unwrap();
+        let sc = s["scenarios"].as_array().unwrap();
+        assert_eq!(sc.len(), 3);
+        assert_eq!(sc[0]["template"], "punish_gank");
+        // Draft a few picks, then the comps are no longer neutral.
+        for _ in 0..10 {
+            let r: Value = serde_json::from_str(&e.recommend_json(2, 4, 4).unwrap()).unwrap();
+            e.draft_apply(r["recs"][0]["champ"].as_u64().unwrap() as u32).unwrap();
+        }
+        let inputs: Value = serde_json::from_str(&e.scenario_inputs_json()).unwrap();
+        assert!(inputs["neutral_roles"]["us"].as_u64().unwrap() < 5);
+        // Simulate the suggestions against the default baseline.
+        let plans: Vec<Value> = sc.iter().enumerate().map(|(i, x)| json!({"id": format!("s{i}"), "plan": x["plan"]})).collect();
+        let req = json!({"plans": plans, "runs": 1000, "seed": 9, "sensitivity": true}).to_string();
+        let out: Value = serde_json::from_str(&e.simulate_json(&req).unwrap()).unwrap();
+        assert_eq!(out["results"].as_array().unwrap().len(), 3);
+        let r0 = &out["results"][0];
+        let w = r0["result"]["win_rate"].as_f64().unwrap();
+        let b = out["baseline"]["win_rate"].as_f64().unwrap();
+        assert!((r0["delta_win"].as_f64().unwrap() - (w - b)).abs() < 1e-6);
+        assert!(r0["suggestions"].as_array().unwrap().len() <= 3);
+        assert_eq!(out["result"], Value::Null);
+        // Same request twice gives identical numbers (seeded).
+        assert_eq!(e.simulate_json(&req).unwrap(), e.simulate_json(&req).unwrap());
+        assert!(e.simulate_json(r#"{"plans":[]}"#).is_err());
+        assert!(e.simulate_json(r#"{"plans":[{"id":"x","plan":{"jungle_start":"middle"}}]}"#).is_err());
+    }
+
+    #[test]
+    fn full_fearless_series_through_the_facade() {
+        let mut e = engine_with_league();
+        e.series_new("hard", 3, "blue").unwrap();
+        e.set_teams("Team Azure", "Red Lynx", true);
+        // Let the engine draft both sides with its own top recommendation.
+        for game in 0..3 {
+            for _ in 0..20 {
+                let r: Value = serde_json::from_str(&e.recommend_json(3, 5, 6).unwrap()).unwrap();
+                let id = r["recs"][0]["champ"].as_u64().unwrap() as u32;
+                e.draft_apply(id).unwrap();
+            }
+            let st: Value = serde_json::from_str(&e.draft_state_json()).unwrap();
+            assert_eq!(st["complete"], true);
+            for side in ["blue", "red"] {
+                assert!(st["comps"][side]["roles"].is_array(), "game {game} {side}: roles not assignable");
+            }
+            if game < 2 {
+                e.draft_next_game(if game == 0 { "red" } else { "blue" }).unwrap();
+            } else {
+                assert_eq!(st["series_over"], true);
+                assert!(e.draft_next_game("blue").is_err());
+            }
+        }
+        let st: Value = serde_json::from_str(&e.draft_state_json()).unwrap();
+        // 2 finished games × 10 picks are locked for both teams under hard fearless.
+        assert_eq!(st["locked"]["us"].as_array().unwrap().len(), 20);
+        assert!(e.recommend_json(3, 5, 6).is_err());
+    }
+}
