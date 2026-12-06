@@ -5,3 +5,5 @@
 ![RustRover](https://img.shields.io/badge/IDE-RustRover-F45D22?logo=jetbrains&logoColor=white)
 
 https://lightgo-la.github.io/Cloud9-x-JetBrains_ARGUS/
+
+Kickoff: Day 6 | Submission: Day 10
