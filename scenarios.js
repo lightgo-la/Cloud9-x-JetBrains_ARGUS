@@ -1,7 +1,7 @@
 // Steps 3 and 4: strategy scenarios (AI or data-driven) and the Monte-Carlo scenario simulation.
 import { t, getLang } from "./i18n.js";
 import { escapeHtml as esc } from "./md.js";
-import { fmtUsd } from "./assist.js";
+import { fmtUsd, providerName } from "./assist.js";
 
 const LIB_KEY = "argus.scenarios.v1";
 const SERIES_HEX = ["#338ced", "#e76624", "#00a888"]; // validated categorical slots (dark)
@@ -241,10 +241,10 @@ async function generateWithAI() {
     const keptNote = () => (kept ? ` ${esc(t("sc_kept", { n: kept }))}` : "");
     if (e.name === "AbortError") setStatus(() => esc(t("as_stopped")) + keptNote(), "muted");
     else {
-      const key = { no_server: "as_err_no_server", auth: "as_err_auth", budget: "as_err_budget", rate_limit: "as_err_rate", refusal: "as_err_refusal", invalid_output: "sc_err_invalid", truncated: "sc_err_invalid" }[e.kind] ?? (e instanceof TypeError ? "as_err_no_server" : "as_err_other");
+      const key = { no_server: "as_err_no_server", auth: "as_err_auth", budget: "as_err_budget", quota: "as_err_quota", rate_limit: "as_err_rate", refusal: "as_err_refusal", invalid_output: "sc_err_invalid", truncated: "sc_err_invalid" }[e.kind] ?? (e instanceof TypeError ? "as_err_no_server" : "as_err_other");
       const msg = e.message ?? "";
       const cat = e.category ?? "—";
-      setStatus(() => `✕ ${esc(t(key, { message: msg, category: cat }))}${keptNote()} ${esc(t("sc_try_data"))}`, "err");
+      setStatus(() => `✕ ${esc(t(key, { message: msg, category: cat, name: providerName() }))}${keptNote()} ${esc(t("sc_try_data"))}`, "err");
     }
   } finally {
     clearInterval(timer);

@@ -14,6 +14,9 @@ const OPEN_KEY = "argus.assist.open";
 const $ = (id) => document.getElementById(id);
 export const fmtUsd = (x) => `$${x < 0.1 ? x.toFixed(3) : x.toFixed(2)}`;
 
+/** The AI service chosen in Settings, for messages. */
+export const providerName = () => status.provider ?? "AI";
+
 let getContext = () => ({});
 let current = "macro";
 let status = { state: "checking" };
@@ -52,8 +55,8 @@ function bubble(tab, cls, html) {
 }
 
 function errorText(kind, data = {}) {
-  const key = { no_server: "as_err_no_server", auth: "as_err_auth", permission: "as_err_auth", budget: "as_err_budget", rate_limit: "as_err_rate", network: "as_err_network", bad_request: "as_err_bad", server: "as_err_server", refusal: "as_err_refusal", context: "as_err_context", too_long: "as_err_long" }[kind] ?? "as_err_other";
-  return t(key, { category: data.category ?? "—", message: data.message ?? "" });
+  const key = { no_server: "as_err_no_server", auth: "as_err_auth", permission: "as_err_auth", budget: "as_err_budget", rate_limit: "as_err_rate", network: "as_err_network", bad_request: "as_err_bad", quota: "as_err_quota", server: "as_err_server", refusal: "as_err_refusal", context: "as_err_context", too_long: "as_err_long" }[kind] ?? "as_err_other";
+  return t(key, { category: data.category ?? "—", message: data.message ?? "", name: providerName() });
 }
 
 function renderStatus() {
@@ -62,8 +65,8 @@ function renderStatus() {
   const map = {
     checking: ["", t("as_status_checking")],
     offline: ["warn", t("as_status_offline")],
-    nokey: ["warn", t("as_status_nokey")],
-    ready: ["ok", t("as_status_ready", { model: status.model ?? "" })],
+    nokey: ["warn", t("as_status_nokey", { name: providerName() })],
+    ready: ["ok", t("as_status_ready", { name: status.provider ?? "", model: status.model ?? "" })],
   };
   const [cls, text] = map[status.state] ?? map.checking;
   el.className = `assist-status ${cls}`;
@@ -198,7 +201,7 @@ async function ask(tab, text) {
         fail("refusal", data);
       } else if (event === "error") {
         finished = true;
-        if (data.kind === "auth") status = { state: "nokey" };
+        if (data.kind === "auth") status = { ...status, state: "nokey" };
         fail(data.kind, data);
       }
     }
@@ -230,7 +233,7 @@ export async function refreshStatus() {
     const r = await fetch("/api/assist/status");
     if (!r.ok) throw new Error(String(r.status));
     const j = await r.json();
-    status = !j.available || !j.credentials ? { state: "nokey", model: j.model } : { state: "ready", model: j.model };
+    status = !j.available || !j.credentials ? { state: "nokey", model: j.model, provider: j.provider } : { state: "ready", model: j.model, provider: j.provider };
   } catch {
     status = { state: "offline" }; // e.g. served by a plain static server
   }
