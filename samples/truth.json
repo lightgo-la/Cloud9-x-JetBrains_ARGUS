@@ -16,9 +16,9 @@
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
+          1,
           3,
-          2,
-          2
+          3
         ],
         "formation_timeline": [
           [
@@ -27,11 +27,11 @@
           ],
           [
             1290000,
-            "grouped"
+            "one_four"
           ],
           [
             1380000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1470000,
@@ -39,7 +39,7 @@
           ],
           [
             1560000,
-            "one_four"
+            "grouped"
           ],
           [
             1650000,
@@ -47,21 +47,21 @@
           ],
           [
             1740000,
-            "one_three_one"
+            "one_four"
           ]
         ],
         "objective_wards": [
-          14,
-          5,
+          13,
           4,
+          5,
           3
         ],
         "champions": [
-          "Renekton",
-          "Maokai",
-          "Sylas",
-          "Xayah",
-          "Braum"
+          "Jax",
+          "Lee Sin",
+          "Orianna",
+          "Varus",
+          "Nautilus"
         ]
       },
       {
@@ -74,25 +74,22 @@
           "Wolves"
         ],
         "invaded": false,
-        "gank": [
-          "top",
-          216363
-        ],
+        "gank": null,
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          5,
+          6,
           1,
-          1
+          0
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1290000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1380000,
@@ -112,21 +109,21 @@
           ],
           [
             1740000,
-            "grouped"
+            "one_three_one"
           ]
         ],
         "objective_wards": [
-          25,
-          9,
+          27,
+          7,
           6,
           5
         ],
         "champions": [
-          "Jayce",
-          "Elise",
-          "Syndra",
-          "Draven",
-          "Leona"
+          "Aatrox",
+          "Xin Zhao",
+          "LeBlanc",
+          "Lucian",
+          "Pyke"
         ]
       }
     ]
@@ -146,10 +143,95 @@
         "invaded": false,
         "gank": [
           "top",
-          216745
+          181745
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
+        "formation_segments": [
+          8,
+          2,
+          2
+        ],
+        "formation_timeline": [
+          [
+            1200000,
+            "one_three_one"
+          ],
+          [
+            1290000,
+            "one_three_one"
+          ],
+          [
+            1380000,
+            "one_three_one"
+          ],
+          [
+            1470000,
+            "one_four"
+          ],
+          [
+            1560000,
+            "one_three_one"
+          ],
+          [
+            1650000,
+            "grouped"
+          ],
+          [
+            1740000,
+            "one_three_one"
+          ],
+          [
+            1830000,
+            "one_three_one"
+          ],
+          [
+            1920000,
+            "one_four"
+          ],
+          [
+            2010000,
+            "one_three_one"
+          ],
+          [
+            2100000,
+            "grouped"
+          ],
+          [
+            2190000,
+            "one_three_one"
+          ]
+        ],
+        "objective_wards": [
+          33,
+          9,
+          4,
+          17
+        ],
+        "champions": [
+          "Jayce",
+          "Rek'Sai",
+          "LeBlanc",
+          "Kalista",
+          "Rakan"
+        ]
+      },
+      {
+        "team": "Team Azure",
+        "side": "red",
+        "topside_start": false,
+        "first_camps": [
+          "Blue",
+          "Wolves",
+          "Raptors"
+        ],
+        "invaded": false,
+        "gank": [
+          "top",
+          175896
+        ],
+        "lane_swap": true,
+        "adc_mid_after14": false,
         "formation_segments": [
           6,
           1,
@@ -170,7 +252,7 @@
           ],
           [
             1470000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1560000,
@@ -178,15 +260,15 @@
           ],
           [
             1650000,
-            "one_four"
-          ],
-          [
-            1740000,
             "one_three_one"
           ],
           [
-            1830000,
+            1740000,
             "grouped"
+          ],
+          [
+            1830000,
+            "one_three_one"
           ],
           [
             1920000,
@@ -203,101 +285,19 @@
           [
             2190000,
             "one_three_one"
-          ]
-        ],
-        "objective_wards": [
-          34,
-          7,
-          6,
-          12
-        ],
-        "champions": [
-          "Aatrox",
-          "Lee Sin",
-          "Akali",
-          "Lucian",
-          "Rell"
-        ]
-      },
-      {
-        "team": "Team Azure",
-        "side": "red",
-        "topside_start": false,
-        "first_camps": [
-          "Blue",
-          "Gromp",
-          "Wolves"
-        ],
-        "invaded": false,
-        "gank": null,
-        "lane_swap": false,
-        "adc_mid_after14": true,
-        "formation_segments": [
-          2,
-          5,
-          5
-        ],
-        "formation_timeline": [
-          [
-            1200000,
-            "one_three_one"
-          ],
-          [
-            1290000,
-            "grouped"
-          ],
-          [
-            1380000,
-            "one_four"
-          ],
-          [
-            1470000,
-            "one_four"
-          ],
-          [
-            1560000,
-            "grouped"
-          ],
-          [
-            1650000,
-            "grouped"
-          ],
-          [
-            1740000,
-            "one_four"
-          ],
-          [
-            1830000,
-            "one_four"
-          ],
-          [
-            1920000,
-            "grouped"
-          ],
-          [
-            2010000,
-            "grouped"
-          ],
-          [
-            2100000,
-            "one_three_one"
-          ],
-          [
-            2190000,
-            "one_four"
           ]
         ],
         "objective_wards": [
           17,
           3,
-          3,
-          8
+          5,
+          11
         ],
         "champions": [
-          "K'Sante",
-          "Maokai",
-          "Azir",
-          "Jinx",
+          "Gnar",
+          "Vi",
+          "Orianna",
+          "Ezreal",
           "Nautilus"
         ]
       }
@@ -318,7 +318,7 @@
         "invaded": false,
         "gank": [
           "mid",
-          225290
+          190290
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
@@ -367,7 +367,7 @@
         ],
         "objective_wards": [
           21,
-          3,
+          4,
           4,
           9
         ],
@@ -391,7 +391,7 @@
         "invaded": false,
         "gank": [
           "mid",
-          223438
+          188438
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
@@ -440,7 +440,7 @@
         ],
         "objective_wards": [
           37,
-          5,
+          6,
           7,
           22
         ],
@@ -469,19 +469,19 @@
         "invaded": false,
         "gank": [
           "top",
-          196791
+          161791
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          5,
-          1,
+          6,
+          0,
           2
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1290000,
@@ -489,7 +489,7 @@
           ],
           [
             1380000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1470000,
@@ -501,7 +501,7 @@
           ],
           [
             1650000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1740000,
@@ -514,43 +514,43 @@
         ],
         "objective_wards": [
           35,
-          5,
-          5,
-          14
+          9,
+          8,
+          16
         ],
         "champions": [
-          "Jayce",
-          "Rek'Sai",
-          "LeBlanc",
-          "Draven",
+          "Aatrox",
+          "Nidalee",
+          "Syndra",
+          "Lucian",
           "Rell"
         ]
       },
       {
         "team": "Team Azure",
         "side": "red",
-        "topside_start": false,
+        "topside_start": true,
         "first_camps": [
-          "Blue",
-          "Gromp",
+          "Red",
+          "Raptors",
           "Wolves"
         ],
         "invaded": false,
         "gank": [
-          "mid",
-          210690
+          "bot",
+          196149
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
         "formation_segments": [
-          3,
-          3,
+          2,
+          4,
           2
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1290000,
@@ -558,23 +558,23 @@
           ],
           [
             1380000,
-            "one_three_one"
-          ],
-          [
-            1470000,
-            "grouped"
-          ],
-          [
-            1560000,
             "one_four"
           ],
           [
-            1650000,
+            1470000,
+            "one_four"
+          ],
+          [
+            1560000,
             "one_three_one"
           ],
           [
+            1650000,
+            "grouped"
+          ],
+          [
             1740000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1830000,
@@ -583,16 +583,16 @@
         ],
         "objective_wards": [
           18,
-          5,
-          5,
+          4,
+          3,
           5
         ],
         "champions": [
-          "K'Sante",
-          "Lee Sin",
-          "Taliyah",
-          "Ezreal",
-          "Rakan"
+          "Jax",
+          "Xin Zhao",
+          "Azir",
+          "Xayah",
+          "Alistar"
         ]
       }
     ]
@@ -612,14 +612,14 @@
         "invaded": true,
         "gank": [
           "bot",
-          220466
+          185466
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          1,
-          5,
-          4
+          2,
+          2,
+          6
         ],
         "formation_timeline": [
           [
@@ -628,15 +628,15 @@
           ],
           [
             1290000,
-            "one_four"
+            "grouped"
           ],
           [
             1380000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1470000,
-            "one_four"
+            "grouped"
           ],
           [
             1560000,
@@ -664,17 +664,17 @@
           ]
         ],
         "objective_wards": [
-          18,
+          20,
           4,
-          4,
-          10
+          3,
+          8
         ],
         "champions": [
-          "Jax",
+          "Rumble",
           "Xin Zhao",
-          "Sylas",
-          "Kai'Sa",
-          "Rell"
+          "Orianna",
+          "Jinx",
+          "Alistar"
         ]
       },
       {
@@ -689,13 +689,13 @@
         "invaded": false,
         "gank": [
           "bot",
-          218301
+          183301
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          7,
-          2,
+          9,
+          0,
           1
         ],
         "formation_timeline": [
@@ -721,11 +721,11 @@
           ],
           [
             1650000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1740000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1830000,
@@ -737,21 +737,21 @@
           ],
           [
             2010000,
-            "one_four"
+            "grouped"
           ]
         ],
         "objective_wards": [
-          42,
+          31,
           6,
-          7,
-          22
+          6,
+          14
         ],
         "champions": [
           "Jayce",
           "Rek'Sai",
           "Akali",
           "Kalista",
-          "Pyke"
+          "Rakan"
         ]
       }
     ]
@@ -771,7 +771,7 @@
         "invaded": true,
         "gank": [
           "top",
-          222067
+          187067
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
@@ -795,19 +795,19 @@
           ],
           [
             1470000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1560000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1650000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1740000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1830000,
@@ -815,44 +815,44 @@
           ]
         ],
         "objective_wards": [
-          37,
-          7,
+          35,
+          6,
           6,
           13
         ],
         "champions": [
           "Camille",
-          "Lee Sin",
-          "Syndra",
-          "Draven",
-          "Leona"
+          "Nidalee",
+          "Corki",
+          "Ezreal",
+          "Rakan"
         ]
       },
       {
         "team": "Team Azure",
         "side": "red",
-        "topside_start": true,
+        "topside_start": false,
         "first_camps": [
-          "Red",
-          "Krugs",
-          "Raptors"
+          "Blue",
+          "Gromp",
+          "Wolves"
         ],
         "invaded": false,
         "gank": [
-          "mid",
-          196127
+          "top",
+          195267
         ],
         "lane_swap": false,
-        "adc_mid_after14": false,
+        "adc_mid_after14": true,
         "formation_segments": [
-          1,
-          4,
+          2,
+          3,
           3
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1290000,
@@ -872,11 +872,11 @@
           ],
           [
             1650000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1740000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1830000,
@@ -884,17 +884,17 @@
           ]
         ],
         "objective_wards": [
-          21,
+          20,
           4,
           4,
           9
         ],
         "champions": [
-          "Renekton",
+          "Rumble",
           "Vi",
-          "Taliyah",
+          "Ahri",
           "Varus",
-          "Rakan"
+          "Alistar"
         ]
       }
     ]
@@ -914,14 +914,14 @@
         "invaded": false,
         "gank": [
           "top",
-          206937
+          171937
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
         "formation_segments": [
+          3,
           2,
-          4,
-          4
+          5
         ],
         "formation_timeline": [
           [
@@ -930,11 +930,11 @@
           ],
           [
             1290000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1380000,
-            "one_four"
+            "grouped"
           ],
           [
             1470000,
@@ -966,8 +966,8 @@
           ]
         ],
         "objective_wards": [
-          15,
-          3,
+          16,
+          2,
           5,
           7
         ],
@@ -993,14 +993,14 @@
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          6,
-          1,
-          3
+          4,
+          4,
+          2
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1290000,
@@ -1024,23 +1024,23 @@
           ],
           [
             1740000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1830000,
-            "one_three_one"
-          ],
-          [
-            1920000,
             "grouped"
           ],
           [
+            1920000,
+            "one_four"
+          ],
+          [
             2010000,
-            "one_three_one"
+            "one_four"
           ]
         ],
         "objective_wards": [
-          34,
+          35,
           5,
           5,
           15
@@ -1070,19 +1070,19 @@
         "invaded": true,
         "gank": [
           "bot",
-          204114
+          169114
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          4,
+          7,
           0,
-          3
+          0
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1290000,
@@ -1094,7 +1094,7 @@
           ],
           [
             1470000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1560000,
@@ -1102,7 +1102,7 @@
           ],
           [
             1650000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1740000,
@@ -1110,16 +1110,16 @@
           ]
         ],
         "objective_wards": [
-          26,
-          8,
-          8,
-          16
+          21,
+          7,
+          7,
+          13
         ],
         "champions": [
-          "Aatrox",
-          "Rek'Sai",
-          "Akali",
-          "Varus",
+          "Gwen",
+          "Xin Zhao",
+          "Corki",
+          "Draven",
           "Rell"
         ]
       },
@@ -1134,40 +1134,40 @@
         ],
         "invaded": false,
         "gank": [
-          "top",
-          195538
+          "mid",
+          199182
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          3,
-          0,
-          4
+          2,
+          2,
+          3
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1290000,
-            "grouped"
+            "one_four"
           ],
           [
             1380000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1470000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1560000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1650000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1740000,
@@ -1175,16 +1175,16 @@
           ]
         ],
         "objective_wards": [
-          14,
+          15,
           4,
-          2,
+          4,
           8
         ],
         "champions": [
-          "K'Sante",
-          "Vi",
-          "Sylas",
-          "Kai'Sa",
+          "Renekton",
+          "Maokai",
+          "Orianna",
+          "Varus",
           "Rakan"
         ]
       }
@@ -1205,19 +1205,19 @@
         "invaded": false,
         "gank": [
           "bot",
-          206270
+          171270
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
         "formation_segments": [
           3,
-          2,
-          3
+          1,
+          4
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_four"
+            "grouped"
           ],
           [
             1290000,
@@ -1251,15 +1251,15 @@
         "objective_wards": [
           17,
           2,
-          4,
-          7
+          3,
+          6
         ],
         "champions": [
-          "Renekton",
-          "Maokai",
-          "Taliyah",
-          "Varus",
-          "Rell"
+          "Jax",
+          "Vi",
+          "Sylas",
+          "Xayah",
+          "Nautilus"
         ]
       },
       {
@@ -1274,19 +1274,19 @@
         "invaded": false,
         "gank": [
           "bot",
-          209695
+          174695
         ],
         "lane_swap": true,
         "adc_mid_after14": true,
         "formation_segments": [
           0,
-          3,
-          5
+          6,
+          2
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_four"
           ],
           [
             1290000,
@@ -1294,7 +1294,7 @@
           ],
           [
             1380000,
-            "grouped"
+            "one_four"
           ],
           [
             1470000,
@@ -1306,29 +1306,29 @@
           ],
           [
             1650000,
-            "one_four"
+            "grouped"
           ],
           [
             1740000,
-            "grouped"
+            "one_four"
           ],
           [
             1830000,
-            "grouped"
+            "one_four"
           ]
         ],
         "objective_wards": [
-          15,
-          3,
+          19,
           4,
+          3,
           8
         ],
         "champions": [
-          "Gragas",
-          "Vi",
-          "Hwei",
-          "Aphelios",
-          "Milio"
+          "K'Sante",
+          "Ivern",
+          "Taliyah",
+          "Smolder",
+          "Renata Glasc"
         ]
       }
     ]
@@ -1348,19 +1348,19 @@
         "invaded": false,
         "gank": [
           "bot",
-          214600
+          179600
         ],
         "lane_swap": true,
         "adc_mid_after14": false,
         "formation_segments": [
-          1,
-          4,
+          0,
+          5,
           1
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1290000,
@@ -1384,17 +1384,17 @@
           ]
         ],
         "objective_wards": [
-          13,
+          12,
           3,
           4,
-          7
+          5
         ],
         "champions": [
-          "Gragas",
-          "Sejuani",
-          "Viktor",
-          "Aphelios",
-          "Karma"
+          "Ornn",
+          "Ivern",
+          "Azir",
+          "Smolder",
+          "Lulu"
         ]
       },
       {
@@ -1409,23 +1409,23 @@
         "invaded": false,
         "gank": [
           "mid",
-          199836
+          164836
         ],
         "lane_swap": false,
-        "adc_mid_after14": false,
+        "adc_mid_after14": true,
         "formation_segments": [
-          2,
           0,
-          4
+          3,
+          3
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_four"
           ],
           [
             1290000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1380000,
@@ -1433,11 +1433,11 @@
           ],
           [
             1470000,
-            "grouped"
+            "one_four"
           ],
           [
             1560000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1650000,
@@ -1445,17 +1445,17 @@
           ]
         ],
         "objective_wards": [
-          17,
+          15,
           3,
           4,
-          5
+          6
         ],
         "champions": [
-          "K'Sante",
-          "Vi",
-          "Taliyah",
-          "Ezreal",
-          "Rell"
+          "Renekton",
+          "Xin Zhao",
+          "Orianna",
+          "Jinx",
+          "Rakan"
         ]
       }
     ]
@@ -1475,7 +1475,7 @@
         "invaded": true,
         "gank": [
           "top",
-          213749
+          178749
         ],
         "lane_swap": true,
         "adc_mid_after14": true,
@@ -1519,17 +1519,17 @@
           ]
         ],
         "objective_wards": [
-          20,
-          4,
-          3,
-          9
+          19,
+          2,
+          5,
+          6
         ],
         "champions": [
           "K'Sante",
-          "Vi",
-          "Azir",
+          "Xin Zhao",
+          "Orianna",
           "Jinx",
-          "Nautilus"
+          "Rakan"
         ]
       },
       {
@@ -1544,19 +1544,19 @@
         "invaded": false,
         "gank": [
           "bot",
-          214818
+          179818
         ],
-        "lane_swap": false,
-        "adc_mid_after14": true,
+        "lane_swap": true,
+        "adc_mid_after14": false,
         "formation_segments": [
           0,
-          7,
-          1
+          3,
+          5
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_four"
+            "grouped"
           ],
           [
             1290000,
@@ -1564,11 +1564,11 @@
           ],
           [
             1380000,
-            "one_four"
+            "grouped"
           ],
           [
             1470000,
-            "one_four"
+            "grouped"
           ],
           [
             1560000,
@@ -1576,7 +1576,7 @@
           ],
           [
             1650000,
-            "one_four"
+            "grouped"
           ],
           [
             1740000,
@@ -1588,17 +1588,17 @@
           ]
         ],
         "objective_wards": [
-          16,
+          15,
+          3,
           4,
-          4,
-          9
+          7
         ],
         "champions": [
-          "Ornn",
+          "Sion",
           "Sejuani",
-          "Orianna",
-          "Kog'Maw",
-          "Lulu"
+          "Azir",
+          "Zeri",
+          "Braum"
         ]
       }
     ]
@@ -1618,14 +1618,14 @@
         "invaded": false,
         "gank": [
           "mid",
-          239161
+          204161
         ],
         "lane_swap": true,
         "adc_mid_after14": true,
         "formation_segments": [
-          0,
-          6,
-          6
+          1,
+          9,
+          2
         ],
         "formation_timeline": [
           [
@@ -1634,7 +1634,7 @@
           ],
           [
             1290000,
-            "grouped"
+            "one_four"
           ],
           [
             1380000,
@@ -1646,15 +1646,15 @@
           ],
           [
             1560000,
-            "grouped"
-          ],
-          [
-            1650000,
             "one_four"
           ],
           [
+            1650000,
+            "one_three_one"
+          ],
+          [
             1740000,
-            "grouped"
+            "one_four"
           ],
           [
             1830000,
@@ -1662,15 +1662,15 @@
           ],
           [
             1920000,
-            "grouped"
+            "one_four"
           ],
           [
             2010000,
-            "grouped"
+            "one_four"
           ],
           [
             2100000,
-            "one_four"
+            "grouped"
           ],
           [
             2190000,
@@ -1678,17 +1678,17 @@
           ]
         ],
         "objective_wards": [
-          26,
-          2,
+          19,
           3,
-          15
+          2,
+          7
         ],
         "champions": [
-          "Ornn",
-          "Skarner",
+          "Gragas",
+          "Maokai",
           "Taliyah",
           "Smolder",
-          "Braum"
+          "Lulu"
         ]
       },
       {
@@ -1701,13 +1701,16 @@
           "Wolves"
         ],
         "invaded": false,
-        "gank": null,
-        "lane_swap": false,
-        "adc_mid_after14": true,
+        "gank": [
+          "mid",
+          196003
+        ],
+        "lane_swap": true,
+        "adc_mid_after14": false,
         "formation_segments": [
           5,
-          2,
-          5
+          5,
+          2
         ],
         "formation_timeline": [
           [
@@ -1716,19 +1719,19 @@
           ],
           [
             1290000,
-            "grouped"
-          ],
-          [
-            1380000,
-            "grouped"
-          ],
-          [
-            1470000,
             "one_four"
           ],
           [
+            1380000,
+            "one_three_one"
+          ],
+          [
+            1470000,
+            "one_three_one"
+          ],
+          [
             1560000,
-            "grouped"
+            "one_four"
           ],
           [
             1650000,
@@ -1736,7 +1739,7 @@
           ],
           [
             1740000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1830000,
@@ -1748,11 +1751,11 @@
           ],
           [
             2010000,
-            "one_three_one"
+            "grouped"
           ],
           [
             2100000,
-            "grouped"
+            "one_four"
           ],
           [
             2190000,
@@ -1760,17 +1763,17 @@
           ]
         ],
         "objective_wards": [
-          28,
-          4,
-          4,
-          17
+          20,
+          3,
+          5,
+          8
         ],
         "champions": [
           "Renekton",
-          "Vi",
-          "Azir",
+          "Sejuani",
+          "Ahri",
           "Kai'Sa",
-          "Nautilus"
+          "Alistar"
         ]
       }
     ]
@@ -1790,13 +1793,13 @@
         "invaded": false,
         "gank": [
           "mid",
-          224390
+          189390
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          4,
-          2,
+          3,
+          3,
           5
         ],
         "formation_timeline": [
@@ -1806,7 +1809,7 @@
           ],
           [
             1290000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1380000,
@@ -1846,17 +1849,17 @@
           ]
         ],
         "objective_wards": [
-          20,
-          2,
-          3,
-          10
+          24,
+          4,
+          4,
+          9
         ],
         "champions": [
           "Jax",
-          "Xin Zhao",
+          "Sejuani",
           "Azir",
-          "Varus",
-          "Nautilus"
+          "Jinx",
+          "Alistar"
         ]
       },
       {
@@ -1871,19 +1874,19 @@
         "invaded": false,
         "gank": [
           "bot",
-          228919
+          193919
         ],
         "lane_swap": true,
-        "adc_mid_after14": true,
+        "adc_mid_after14": false,
         "formation_segments": [
-          1,
-          5,
-          5
+          0,
+          8,
+          3
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_four"
           ],
           [
             1290000,
@@ -1895,7 +1898,7 @@
           ],
           [
             1470000,
-            "grouped"
+            "one_four"
           ],
           [
             1560000,
@@ -1911,15 +1914,15 @@
           ],
           [
             1830000,
-            "one_four"
+            "grouped"
           ],
           [
             1920000,
-            "one_three_one"
+            "one_four"
           ],
           [
             2010000,
-            "grouped"
+            "one_four"
           ],
           [
             2100000,
@@ -1927,16 +1930,16 @@
           ]
         ],
         "objective_wards": [
-          18,
+          23,
+          4,
           3,
-          3,
-          8
+          6
         ],
         "champions": [
-          "Ornn",
-          "Sejuani",
-          "Taliyah",
-          "Zeri",
+          "K'Sante",
+          "Maokai",
+          "Orianna",
+          "Kog'Maw",
           "Braum"
         ]
       }
@@ -1957,14 +1960,14 @@
         "invaded": false,
         "gank": [
           "bot",
-          212539
+          177539
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
         "formation_segments": [
           0,
-          4,
-          2
+          3,
+          3
         ],
         "formation_timeline": [
           [
@@ -1977,15 +1980,15 @@
           ],
           [
             1380000,
-            "grouped"
+            "one_four"
           ],
           [
             1470000,
-            "one_four"
+            "grouped"
           ],
           [
             1560000,
-            "one_four"
+            "grouped"
           ],
           [
             1650000,
@@ -1994,7 +1997,7 @@
         ],
         "objective_wards": [
           9,
-          2,
+          3,
           4,
           8
         ],
@@ -2018,7 +2021,7 @@
         "invaded": false,
         "gank": [
           "top",
-          198408
+          163408
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
@@ -2038,11 +2041,11 @@
           ],
           [
             1380000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1470000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1560000,
@@ -2055,7 +2058,7 @@
         ],
         "objective_wards": [
           15,
-          4,
+          5,
           4,
           8
         ],
@@ -2084,23 +2087,23 @@
         "invaded": false,
         "gank": [
           "mid",
-          209422
+          174422
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          4,
-          1,
+          3,
+          2,
           4
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1290000,
-            "grouped"
+            "one_four"
           ],
           [
             1380000,
@@ -2157,19 +2160,19 @@
         "invaded": false,
         "gank": [
           "bot",
-          216163
+          181163
         ],
         "lane_swap": true,
         "adc_mid_after14": false,
         "formation_segments": [
           1,
-          5,
-          3
+          4,
+          4
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_four"
+            "grouped"
           ],
           [
             1290000,
@@ -2206,7 +2209,7 @@
         ],
         "objective_wards": [
           17,
-          2,
+          3,
           3,
           6
         ],
@@ -2235,7 +2238,7 @@
         "invaded": false,
         "gank": [
           "bot",
-          222690
+          187690
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
@@ -2272,7 +2275,7 @@
         ],
         "objective_wards": [
           13,
-          3,
+          2,
           2,
           3
         ],
@@ -2296,14 +2299,14 @@
         "invaded": false,
         "gank": [
           "top",
-          204739
+          169739
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
         "formation_segments": [
-          1,
+          0,
           3,
-          2
+          3
         ],
         "formation_timeline": [
           [
@@ -2312,7 +2315,7 @@
           ],
           [
             1290000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1380000,
@@ -2362,23 +2365,23 @@
         "invaded": true,
         "gank": [
           "mid",
-          221479
+          186479
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          4,
-          2,
-          1
+          1,
+          1,
+          5
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1290000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1380000,
@@ -2386,33 +2389,33 @@
           ],
           [
             1470000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1560000,
-            "one_four"
+            "grouped"
           ],
           [
             1650000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1740000,
-            "one_three_one"
+            "grouped"
           ]
         ],
         "objective_wards": [
-          28,
-          7,
+          33,
+          8,
           5,
-          6
+          14
         ],
         "champions": [
-          "Jayce",
-          "Xin Zhao",
-          "LeBlanc",
-          "Varus",
-          "Rell"
+          "Fiora",
+          "Lee Sin",
+          "Corki",
+          "Ezreal",
+          "Leona"
         ]
       },
       {
@@ -2421,20 +2424,20 @@
         "topside_start": true,
         "first_camps": [
           "Red",
-          "Krugs",
-          "Raptors"
+          "Raptors",
+          "Wolves"
         ],
         "invaded": false,
         "gank": [
           "bot",
-          223810
+          199492
         ],
-        "lane_swap": true,
-        "adc_mid_after14": true,
+        "lane_swap": false,
+        "adc_mid_after14": false,
         "formation_segments": [
-          0,
-          4,
-          3
+          1,
+          5,
+          1
         ],
         "formation_timeline": [
           [
@@ -2447,15 +2450,15 @@
           ],
           [
             1380000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1470000,
-            "grouped"
+            "one_four"
           ],
           [
             1560000,
-            "grouped"
+            "one_four"
           ],
           [
             1650000,
@@ -2467,17 +2470,17 @@
           ]
         ],
         "objective_wards": [
-          11,
+          16,
+          2,
           4,
-          3,
-          4
+          6
         ],
         "champions": [
           "Sion",
-          "Maokai",
-          "Taliyah",
-          "Jinx",
-          "Karma"
+          "Skarner",
+          "Orianna",
+          "Smolder",
+          "Renata Glasc"
         ]
       }
     ]
@@ -2497,14 +2500,14 @@
         "invaded": false,
         "gank": [
           "bot",
-          214170
+          179170
         ],
         "lane_swap": true,
         "adc_mid_after14": true,
         "formation_segments": [
           1,
-          8,
-          3
+          7,
+          4
         ],
         "formation_timeline": [
           [
@@ -2513,7 +2516,7 @@
           ],
           [
             1290000,
-            "one_four"
+            "grouped"
           ],
           [
             1380000,
@@ -2582,14 +2585,14 @@
         "invaded": true,
         "gank": [
           "top",
-          196837
+          161837
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          10,
-          2,
-          0
+          11,
+          0,
+          1
         ],
         "formation_timeline": [
           [
@@ -2622,7 +2625,7 @@
           ],
           [
             1830000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1920000,
@@ -2638,7 +2641,7 @@
           ],
           [
             2190000,
-            "one_four"
+            "grouped"
           ]
         ],
         "objective_wards": [
@@ -2672,19 +2675,19 @@
         "invaded": true,
         "gank": [
           "top",
-          202009
+          167009
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          8,
+          7,
           2,
-          1
+          2
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1290000,
@@ -2728,15 +2731,15 @@
           ]
         ],
         "objective_wards": [
-          45,
-          6,
+          34,
+          7,
           9,
-          22
+          14
         ],
         "champions": [
           "Jayce",
-          "Elise",
-          "Syndra",
+          "Nidalee",
+          "Corki",
           "Varus",
           "Rakan"
         ]
@@ -2753,27 +2756,27 @@
         "invaded": false,
         "gank": [
           "mid",
-          200541
+          165541
         ],
         "lane_swap": true,
-        "adc_mid_after14": true,
+        "adc_mid_after14": false,
         "formation_segments": [
-          1,
-          4,
-          6
+          0,
+          8,
+          3
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_four"
           ],
           [
             1290000,
-            "grouped"
+            "one_four"
           ],
           [
             1380000,
-            "grouped"
+            "one_four"
           ],
           [
             1470000,
@@ -2785,11 +2788,11 @@
           ],
           [
             1650000,
-            "grouped"
+            "one_four"
           ],
           [
             1740000,
-            "grouped"
+            "one_four"
           ],
           [
             1830000,
@@ -2797,29 +2800,29 @@
           ],
           [
             1920000,
-            "one_three_one"
+            "one_four"
           ],
           [
             2010000,
-            "one_four"
+            "grouped"
           ],
           [
             2100000,
-            "one_four"
+            "grouped"
           ]
         ],
         "objective_wards": [
-          17,
+          15,
+          3,
           4,
-          2,
-          8
+          7
         ],
         "champions": [
           "Sion",
-          "Skarner",
-          "Taliyah",
+          "Maokai",
+          "Hwei",
           "Zeri",
-          "Braum"
+          "Lulu"
         ]
       }
     ]
@@ -2901,7 +2904,7 @@
         "invaded": true,
         "gank": [
           "top",
-          217776
+          182776
         ],
         "lane_swap": false,
         "adc_mid_after14": false,
@@ -2942,7 +2945,7 @@
         ],
         "objective_wards": [
           36,
-          6,
+          7,
           8,
           5
         ],
@@ -2971,14 +2974,14 @@
         "invaded": false,
         "gank": [
           "top",
-          197246
+          162246
         ],
         "lane_swap": false,
-        "adc_mid_after14": true,
+        "adc_mid_after14": false,
         "formation_segments": [
-          4,
+          5,
           0,
-          2
+          1
         ],
         "formation_timeline": [
           [
@@ -2987,7 +2990,7 @@
           ],
           [
             1290000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1380000,
@@ -2995,11 +2998,11 @@
           ],
           [
             1470000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1560000,
-            "one_three_one"
+            "grouped"
           ],
           [
             1650000,
@@ -3007,41 +3010,44 @@
           ]
         ],
         "objective_wards": [
-          26,
-          6,
-          5,
-          4
+          34,
+          8,
+          7,
+          18
         ],
         "champions": [
-          "Fiora",
-          "Xin Zhao",
-          "Corki",
-          "Lucian",
-          "Rell"
+          "Gwen",
+          "Nidalee",
+          "Yone",
+          "Kalista",
+          "Nautilus"
         ]
       },
       {
         "team": "Stormbreak",
         "side": "red",
-        "topside_start": true,
+        "topside_start": false,
         "first_camps": [
-          "Red",
-          "Krugs",
+          "Blue",
+          "Wolves",
           "Raptors"
         ],
         "invaded": false,
-        "gank": null,
+        "gank": [
+          "mid",
+          185765
+        ],
         "lane_swap": true,
-        "adc_mid_after14": true,
+        "adc_mid_after14": false,
         "formation_segments": [
-          1,
+          0,
           5,
-          0
+          1
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1290000,
@@ -3061,21 +3067,21 @@
           ],
           [
             1650000,
-            "one_four"
+            "grouped"
           ]
         ],
         "objective_wards": [
-          10,
+          19,
           4,
-          4,
-          3
+          3,
+          8
         ],
         "champions": [
-          "Malphite",
-          "Maokai",
-          "Viktor",
-          "Zeri",
-          "Lulu"
+          "K'Sante",
+          "Ivern",
+          "Hwei",
+          "Kog'Maw",
+          "Karma"
         ]
       }
     ]
@@ -3095,27 +3101,27 @@
         "invaded": false,
         "gank": [
           "top",
-          225456
+          190456
         ],
         "lane_swap": true,
         "adc_mid_after14": true,
         "formation_segments": [
-          0,
-          6,
-          1
+          2,
+          3,
+          2
         ],
         "formation_timeline": [
           [
             1200000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1290000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1380000,
-            "one_four"
+            "grouped"
           ],
           [
             1470000,
@@ -3135,17 +3141,17 @@
           ]
         ],
         "objective_wards": [
-          11,
+          17,
           3,
           3,
-          8
+          6
         ],
         "champions": [
-          "Sion",
-          "Ivern",
-          "Orianna",
-          "Jinx",
-          "Renata Glasc"
+          "Ornn",
+          "Skarner",
+          "Hwei",
+          "Zeri",
+          "Lulu"
         ]
       },
       {
@@ -3160,23 +3166,23 @@
         "invaded": true,
         "gank": [
           "top",
-          208149
+          173149
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          2,
           3,
+          2,
           2
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1290000,
-            "one_four"
+            "grouped"
           ],
           [
             1380000,
@@ -3184,33 +3190,33 @@
           ],
           [
             1470000,
-            "one_four"
-          ],
-          [
-            1560000,
-            "grouped"
-          ],
-          [
-            1650000,
             "one_three_one"
           ],
           [
-            1740000,
+            1560000,
             "one_four"
+          ],
+          [
+            1650000,
+            "one_four"
+          ],
+          [
+            1740000,
+            "grouped"
           ]
         ],
         "objective_wards": [
-          25,
-          8,
+          36,
           6,
-          10
+          4,
+          18
         ],
         "champions": [
-          "Fiora",
+          "Gwen",
           "Elise",
-          "LeBlanc",
+          "Corki",
           "Varus",
-          "Rakan"
+          "Pyke"
         ]
       }
     ]
@@ -3230,7 +3236,7 @@
         "invaded": false,
         "gank": [
           "top",
-          201050
+          166050
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
@@ -3266,15 +3272,15 @@
           ]
         ],
         "objective_wards": [
-          27,
-          6,
+          30,
           8,
-          7
+          5,
+          5
         ],
         "champions": [
-          "Aatrox",
-          "Nidalee",
-          "Akali",
+          "Fiora",
+          "Rek'Sai",
+          "LeBlanc",
           "Draven",
           "Leona"
         ]
@@ -3291,14 +3297,14 @@
         "invaded": false,
         "gank": [
           "bot",
-          231994
+          196994
         ],
-        "lane_swap": false,
-        "adc_mid_after14": true,
+        "lane_swap": true,
+        "adc_mid_after14": false,
         "formation_segments": [
-          1,
+          0,
           4,
-          1
+          2
         ],
         "formation_timeline": [
           [
@@ -3307,7 +3313,7 @@
           ],
           [
             1290000,
-            "one_four"
+            "grouped"
           ],
           [
             1380000,
@@ -3315,7 +3321,7 @@
           ],
           [
             1470000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1560000,
@@ -3327,17 +3333,17 @@
           ]
         ],
         "objective_wards": [
-          12,
+          13,
           3,
-          3,
-          3
+          4,
+          2
         ],
         "champions": [
           "Sion",
           "Maokai",
-          "Taliyah",
+          "Azir",
           "Aphelios",
-          "Lulu"
+          "Renata Glasc"
         ]
       }
     ]
@@ -3357,19 +3363,19 @@
         "invaded": false,
         "gank": [
           "bot",
-          207189
+          172189
         ],
-        "lane_swap": false,
+        "lane_swap": true,
         "adc_mid_after14": false,
         "formation_segments": [
-          2,
-          6,
-          3
+          1,
+          8,
+          2
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_four"
           ],
           [
             1290000,
@@ -3385,11 +3391,11 @@
           ],
           [
             1560000,
-            "one_four"
+            "grouped"
           ],
           [
             1650000,
-            "one_three_one"
+            "one_four"
           ],
           [
             1740000,
@@ -3401,7 +3407,7 @@
           ],
           [
             1920000,
-            "one_three_one"
+            "one_four"
           ],
           [
             2010000,
@@ -3409,21 +3415,21 @@
           ],
           [
             2100000,
-            "grouped"
+            "one_three_one"
           ]
         ],
         "objective_wards": [
-          22,
+          15,
+          4,
           3,
-          2,
-          8
+          7
         ],
         "champions": [
-          "Sion",
-          "Vi",
-          "Hwei",
-          "Jinx",
-          "Karma"
+          "Gragas",
+          "Sejuani",
+          "Taliyah",
+          "Smolder",
+          "Braum"
         ]
       },
       {
@@ -3438,19 +3444,19 @@
         "invaded": false,
         "gank": [
           "top",
-          219607
+          172291
         ],
         "lane_swap": false,
         "adc_mid_after14": true,
         "formation_segments": [
-          5,
-          3,
-          3
+          9,
+          0,
+          2
         ],
         "formation_timeline": [
           [
             1200000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1290000,
@@ -3470,7 +3476,7 @@
           ],
           [
             1650000,
-            "one_four"
+            "one_three_one"
           ],
           [
             1740000,
@@ -3478,11 +3484,11 @@
           ],
           [
             1830000,
-            "grouped"
+            "one_three_one"
           ],
           [
             1920000,
-            "one_four"
+            "grouped"
           ],
           [
             2010000,
@@ -3490,21 +3496,21 @@
           ],
           [
             2100000,
-            "one_four"
+            "one_three_one"
           ]
         ],
         "objective_wards": [
-          42,
+          35,
           5,
-          9,
-          24
+          8,
+          10
         ],
         "champions": [
-          "Aatrox",
-          "Nidalee",
-          "Corki",
+          "Fiora",
+          "Rek'Sai",
+          "Akali",
           "Draven",
-          "Rell"
+          "Pyke"
         ]
       }
     ]

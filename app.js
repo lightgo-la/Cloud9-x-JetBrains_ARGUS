@@ -4,7 +4,10 @@ import { Minimap, RAMP_BLUE, RAMP_ORANGE } from "./map.js";
 import { initBackground, relabelBackground, runHashHooks } from "./bg-ui.js";
 import { initAssist, onTabChange, relabelAssist, refreshStatus as refreshAssistStatus, setOpen as setAssistOpen, _debug as assistDebug } from "./assist.js";
 import { initSettings, relabelSettings, _debug as settingsDebug } from "./settings.js";
-import { initScenarios, renderScenarios, renderSimulation, scenariosContext, simulationContext, _debug as scenarioDebug } from "./scenarios.js";
+import { initScenarios, renderScenarios, renderSimulation, scenariosContext, scenariosReport, simulationContext, _debug as scenarioDebug } from "./scenarios.js";
+import { clearMatches, saveMatches, saveSeries, storedMatches, storedSeries } from "./store.js";
+import { fetchDraftMeta, initLibrary, relabelLibrary } from "./library.js";
+import { initReport, reportFileName, reportHtml, _debug as reportDebug } from "./report.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -14,6 +17,7 @@ const fmt = (x, d = 1) => (x ?? 0).toFixed(d);
 const CLUSTER_COLORS = ["var(--s1)", "var(--s2)", "var(--s3)"];
 const CLUSTER_HEX = ["#338ced", "#e76624", "#00a888"];
 const OTHER_HEX = "#6b6b6b";
+const MAX_PATHS = 5; // path clusters drawn on the map
 const ROLES = ["top", "jungle", "mid", "bot", "support"];
 
 let wasm, A, map;
@@ -23,6 +27,8 @@ const S = {
   team: null, layer: "paths", profile: null, trackIndex: null, heatInfo: null,
   leagueVision: 0, parseMs: 0, computeMs: 0, renderMs: 0, synthetic: true,
   draft: null, recs: null, role: "all", hoverCluster: -1,
+  unsaved: false, // loaded files could not be stored
+  saveDraft: false, // set once the stored series was read, so that starting up does not overwrite it
 };
 
 // ---------------------------------------------------------------- helpers
@@ -56,9 +62,9 @@ function option(value, label, selected) {
 // ---------------------------------------------------------------- data
 
 async function loadSamples() {
-  A.clear_matches();
   const man = await (await fetch("samples/manifest.json")).json();
   const texts = await Promise.all(man.files.map((f) => fetch(`samples/${f}`).then((r) => r.text())));
+  A.clear_matches();
   const t0 = performance.now();
   for (const s of texts) A.load_match(s);
   S.parseMs = performance.now() - t0;
@@ -66,31 +72,121 @@ async function loadSamples() {
   afterDataChange();
 }
 
+/** The matches loaded in an earlier visit; false if there are none. */
+async function loadStored() {
+  const stored = await storedMatches();
+  const t0 = performance.now();
+  let n = 0;
+  for (const m of stored) {
+    try { A.load_match(m.text); n++; } catch (e) { console.warn(`stored match ${m.id} skipped:`, e); }
+  }
+  if (!n) return false;
+  S.parseMs = performance.now() - t0;
+  S.synthetic = false;
+  afterDataChange();
+  return true;
+}
+
+async function resetToSamples() {
+  if (!S.synthetic && !confirm(t("reset_confirm", { n: S.matchCount }))) return;
+  clearError();
+  await loadSamples(); // first: if they cannot be fetched, nothing is lost
+  await clearMatches();
+  S.unsaved = false;
+  renderDataMenu();
+}
+
 async function loadFiles(files) {
   clearError();
-  if (S.synthetic) { A.clear_matches(); S.synthetic = false; }
-  let ms = 0;
+  // Try the files on a spare engine first: the loaded data is only touched once something is readable.
+  const readable = [], errors = [];
+  const trial = new Argus();
   for (const f of files) {
-    const text = await f.text();
-    const t0 = performance.now();
-    try { A.load_match(text); } catch (e) { showError(new Error(`${f.name}: ${e.message ?? e}`)); }
-    ms += performance.now() - t0;
+    try {
+      const text = await f.text();
+      readable.push({ id: JSON.parse(trial.load_match(text)).match_id, text });
+    } catch (e) { errors.push(`${f.name}: ${e.message ?? e}`); }
   }
-  S.parseMs = ms;
+  trial.free();
+  if (errors.length) showError(new Error(errors.join(" · ")));
+  if (!readable.length) return;
+  const replace = S.synthetic;
+  if (replace) { A.clear_matches(); S.synthetic = false; }
+  const t0 = performance.now();
+  for (const m of readable) A.load_match(m.text);
+  S.parseMs = performance.now() - t0;
   afterDataChange();
+  S.unsaved = !(await saveMatches(readable, { replace }));
+  renderDataMenu();
+}
+
+/** Games from the library replace everything that is loaded; the chosen teams become the matchup. */
+async function loadLibraryGames(list, teams) {
+  clearError();
+  A.clear_matches();
+  const t0 = performance.now();
+  for (const m of list) A.load_match(m.text);
+  S.parseMs = performance.now() - t0;
+  S.synthetic = false;
+  localStorage.setItem("argus.us", teams.us);
+  localStorage.setItem("argus.them", teams.them);
+  afterDataChange();
+  S.unsaved = !(await saveMatches(list, { replace: true }));
+  renderDataMenu();
+}
+
+// ---------------------------------------------------------------- draft statistics of the library
+
+let draftMeta = null; // text of meta.json
+const META_KEY = "argus.meta";
+
+function applyDraftMeta() {
+  const on = draftMeta && $("d-meta").checked;
+  S.meta = JSON.parse(A.load_draft_meta(on ? draftMeta : ""));
+  champs = JSON.parse(A.champions()).champions; // professionals play some champions in more roles
+  if (S.draft) setDraft(A.draft_state());
+}
+
+function labelDraftMeta() {
+  if (!draftMeta) return;
+  const m = S.metaInfo;
+  $("d-meta-text").textContent = t("meta_on", { p: m.patch, n: m.games.toLocaleString() });
+}
+
+async function initDraftMeta() {
+  draftMeta = await fetchDraftMeta();
+  if (!draftMeta) return;
+  try {
+    S.metaInfo = JSON.parse(A.load_draft_meta(draftMeta));
+  } catch (e) {
+    console.warn("draft statistics ignored:", e);
+    draftMeta = null;
+    return;
+  }
+  $("d-meta").checked = localStorage.getItem(META_KEY) !== "0";
+  $("d-meta-label").hidden = false;
+  $("d-meta").onchange = () => {
+    localStorage.setItem(META_KEY, $("d-meta").checked ? "1" : "0");
+    applyDraftMeta();
+  };
+  labelDraftMeta();
+  applyDraftMeta();
 }
 
 function renderDataMenu() {
   const n = S.matchCount ?? 0;
   $("data-label").textContent = t(S.synthetic ? "data_label_sample" : "data_label", { n });
   $("data-menu").classList.toggle("sample", !!S.synthetic);
-  $("data-note").textContent = t(S.synthetic ? "synthetic" : "data_real");
+  $("data-note").textContent = t(S.synthetic ? "synthetic" : S.grid ? "data_grid" : "data_real");
   $("m-count").textContent = t("matches_loaded", { n });
+  $("m-unsaved").hidden = !S.unsaved;
 }
 
 function afterDataChange() {
   const teams = JSON.parse(A.teams());
-  S.matchCount = JSON.parse(A.matches()).length;
+  const matches = JSON.parse(A.matches());
+  S.matchCount = matches.length;
+  S.grid = matches.length > 0 && matches.every((m) => m.match_id.startsWith("GRID-"));
   S.teams = teams;
   renderDataMenu();
   // League average of pre-dragon wards, for context on the vision card.
@@ -185,6 +281,7 @@ function visibleTracks() {
     if (tr.kind === "cluster") {
       const i = ci++;
       if (side !== "both" && tr.side !== side) continue;
+      if (i >= MAX_PATHS && i !== S.hoverCluster) continue; // real teams vary: the rest is in the list, hover to see it
       out.push({ kind: "cluster", i, pts, color: clusterHex(i), width: S.hoverCluster === i ? 5 : 3, alpha: S.hoverCluster < 0 || S.hoverCluster === i ? 1 : 0.35, ticks: true, label: tr.label, count: tr.count });
     } else if ($("m-games").checked && (side === "both" || tr.side === side)) {
       const i = clusterIndexOfGame(tr.label, tr.side);
@@ -217,23 +314,52 @@ function card(k, v, s = "") {
   return `<div class="card"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>${s ? `<div class="s">${esc(s)}</div>` : ""}</div>`;
 }
 
-function renderInsights() {
-  const p = S.profile, j = p.jungle, td = p.tendency;
+// A frame every 60 s cannot show a level-1 invade: "0 of 20" would be wrong, not just imprecise.
+const invadeText = (j) => (j.low_resolution ? t("not_visible") : t("v_invade", { pct: pct(j.invades / Math.max(1, j.games)), n: j.invades, d: j.games }));
+
+const visionText = (p) => t(p.dragon_vision.control_only ? "v_vision_control" : "v_vision", { w: fmt(p.dragon_vision.wards_per_window), s: p.dragon_vision.window_s });
+
+const traitValue = (code, v) => (code === "early_kills" || code === "objective_vision" ? fmt(v, code === "early_kills" ? 1 : 2) : pct(v));
+
+/** Where a team stands among professional teams: `[label, value, average, words, percentile]` per trait. */
+function leagueRows(p) {
+  return p.vs_league.map((x) => {
+    const q = Math.round(x.percentile * 100);
+    const words = q >= 60 ? t("lg_high", { p: Math.min(q, 99) }) : q <= 40 ? t("lg_low", { p: Math.min(100 - q, 99) }) : t("lg_mid");
+    return { label: t(`tr_${x.code}`), value: traitValue(x.code, x.value), average: t("league_avg", { v: traitValue(x.code, x.league_mean) }), words, q };
+  });
+}
+
+function leagueHtml(p) {
+  if (!p.vs_league.length) return "";
+  return `<h2>${esc(t("league_title", { y: p.league_season }))}</h2>${leagueRows(p).map((r) => `<div class="league-row${r.q >= 80 || r.q <= 20 ? " strong" : ""}"><span>${esc(r.label)}</span><b class="val">${esc(r.value)}</b><span class="where"><i style="left:${Math.min(97, Math.max(3, r.q))}%"></i></span><span class="words">${esc(r.words)} · ${esc(r.average)}</span></div>`).join("")}<p class="muted small">${esc(t("league_note", { n: p.games }))}</p>`;
+}
+
+const aggressionText = (td) => t(td.ganks_reliable ? "v_aggr" : "v_aggr_vision", { v: fmt(td.early_aggression, 2) });
+
+function startText(j) {
   const known = j.topside + j.botside;
   const top = j.topside >= j.botside;
-  let html = card(t("card_start"), t("v_start", { side: t(top ? "topside" : "botside"), pct: pct((top ? j.topside : j.botside) / Math.max(1, known)), n: top ? j.topside : j.botside, d: known }));
-  html += card(t("card_invade"), t("v_invade", { pct: pct(j.invades / Math.max(1, j.games)), n: j.invades, d: j.games }));
+  return t("v_start", { side: t(top ? "topside" : "botside"), pct: pct((top ? j.topside : j.botside) / Math.max(1, known)), n: top ? j.topside : j.botside, d: known });
+}
+
+function renderInsights() {
+  const p = S.profile, j = p.jungle, td = p.tendency;
+  let html = card(t("card_start"), startText(j));
+  html += card(t("card_invade"), invadeText(j));
   const li = [0, 1, 2].reduce((a, b) => (j.first_gank[b] > j.first_gank[a] ? b : a), 0);
-  if (j.first_gank[li] > 0) {
+  if (!td.ganks_reliable) html += card(t("card_gank"), t("not_visible"), t("gank_unreliable"));
+  else if (j.first_gank[li] > 0) {
     html += card(t("card_gank"), t("v_gank", { lane: t(["lane_top", "lane_mid", "lane_bot"][li]), pct: pct(j.first_gank[li] / j.games), t: mmss(j.mean_first_gank_s[li]) }),
-      [0, 1, 2].map((i) => `${t(["lane_top", "lane_mid", "lane_bot"][i])} ${j.first_gank[i]}`).join(" · ") + ` · ${t("none")} ${j.no_gank}` + (td.ganks_reliable ? "" : ` · ${t("gank_unreliable")}`));
+      [0, 1, 2].map((i) => `${t(["lane_top", "lane_mid", "lane_bot"][i])} ${j.first_gank[i]}`).join(" · ") + ` · ${t("none")} ${j.no_gank}` + (p.vs_league.length ? ` · ${t("gank_no_habit")}` : ""));
   }
-  html += card(t("card_vision"), t("v_vision", { w: fmt(p.dragon_vision.wards_per_window), s: p.dragon_vision.window_s }), t("v_vision_cmp", { w: fmt(S.leagueVision) }));
+  html += card(t("card_vision"), visionText(p), p.dragon_vision.control_only ? t("vision_control_note") : t("v_vision_cmp", { w: fmt(S.leagueVision) }));
   html += card(t("card_lanes"), t("v_lanes", { a: pct(td.adc_mid_rate), b: pct(td.lane_swap_rate) }));
-  html += card(t("card_aggr"), t("v_aggr", { v: fmt(td.early_aggression, 2) }));
+  if (!p.vs_league.length) html += card(t("card_aggr"), aggressionText(td)); // the comparison below says it better
   if (j.low_resolution) html += `<div class="note">${esc(t("low_res", { s: Math.round(j.sample_interval_ms / 1000) }))}</div>`;
   if (S.layer === "wards" && S.heatInfo?.estimated_positions) html += `<div class="note">${esc(t("est_pos", { n: S.heatInfo.estimated_positions }))}</div>`;
   $("m-insights").innerHTML = html;
+  $("m-league").innerHTML = leagueHtml(p);
 }
 
 function renderClusters() {
@@ -279,12 +405,13 @@ function renderLanes() {
 }
 
 function renderTable() {
+  const low = S.profile.jungle.low_resolution;
   const rows = S.profile.jungle.per_game.map((g) => `<tr>
     <td>${esc(g.match_id)}</td><td><span class="dot ${g.side}"></span>${esc(t(g.side))}</td>
     <td>${g.start_half ? esc(t(g.start_half + "side")) : t("none")}</td>
     <td>${esc(g.camps.slice(0, 3).join(" › ") || t("none"))}</td>
-    <td>${g.invaded ? t("yes") : t("no")}</td>
-    <td>${g.first_lane ? `${esc(t("lane_" + g.first_lane))} ${mmss(g.first_lane_ms / 1000)}` : t("none")}</td></tr>`).join("");
+    <td>${low ? "—" : g.invaded ? t("yes") : t("no")}</td>
+    <td>${low ? "—" : g.first_lane ? `${esc(t("lane_" + g.first_lane))} ${mmss(g.first_lane_ms / 1000)}` : t("none")}</td></tr>`).join("");
   $("m-table").innerHTML = `<table><thead><tr><th>${t("game")}</th><th>${t("side_filter")}</th><th>${t("start")}</th><th>${t("first3")}</th><th>${t("invade")}</th><th>${t("first_gank")}</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
@@ -352,6 +479,7 @@ function newSeries() {
 function setDraft(json) {
   S.draft = JSON.parse(json);
   S.recs = null;
+  if (S.saveDraft) saveSeries(A.series_save(), $("d-link").checked);
   if (!S.draft.complete) {
     try {
       const t0 = performance.now();
@@ -363,6 +491,24 @@ function setDraft(json) {
   const cur = S.draft.current;
   if (cur && !cur.us && $("d-auto").checked && S.recs?.recs.length) {
     setTimeout(() => act(() => A.draft_apply(S.recs.recs[0].champ)), 350);
+  }
+}
+
+/** Continues the series of the last visit; false if there is none (or it no longer fits the champion table). */
+function restoreSeries() {
+  const saved = storedSeries();
+  if (!saved) return false;
+  try {
+    const d = JSON.parse(A.series_restore(saved.series));
+    $("d-mode").value = d.mode;
+    $("d-bo").value = String(d.best_of);
+    $("d-side").value = d.us_side;
+    $("d-link").checked = saved.link !== false;
+    applyTeams();
+    return true;
+  } catch (e) {
+    console.warn("stored draft skipped:", e);
+    return false;
   }
 }
 
@@ -470,9 +616,12 @@ function renderRecs() {
       <div class="head"><b>${i + 1}. ${esc(c.name)}</b><span class="muted small">${esc(metric)}</span></div>
       <div class="bar" style="width:${w}%"></div>
       <div class="sub">${esc(c.roles.map((rr) => t(rr)).join(" · "))}${topAttrs(c) ? " — " + esc(topAttrs(c)) : ""}</div>
+      ${x.presence != null ? `<div class="sub">${esc(t("presence", { p: pct(x.presence) }))}</div>` : ""}
       ${reply ? `<div class="sub">${t("reply")}: ${esc(reply)}</div>` : ""}</li>`;
   }).join("");
 }
+
+const warnText = (w) => t(`w_${w.code}`, { v: w.code === "ad_heavy" || w.code === "ap_heavy" || w.code.startsWith("vs_") ? pct(w.value) : fmt(w.value, 0) });
 
 function renderComp(side) {
   const c = S.draft.comps[side];
@@ -481,7 +630,6 @@ function renderComp(side) {
   const dmg = c.totals[0] + c.totals[1];
   const ad = dmg ? c.totals[0] / dmg : 0;
   const lv = { 1: "lvl_info", 2: "lvl_warn", 3: "lvl_crit" };
-  const warnText = (w) => t(`w_${w.code}`, { v: w.code === "ad_heavy" || w.code === "ap_heavy" || w.code.startsWith("vs_") ? pct(w.value) : fmt(w.value, 0) });
   const roles = c.roles ? c.roles.map(([r, id]) => `${t(r)}: ${champName(id)}`).join(" · ") : "";
   $(`d-comp-${side}`).className = `panel comp ${side}`;
   $(`d-comp-${side}`).innerHTML = `
@@ -507,18 +655,21 @@ function macroContext() {
   let implications = [];
   try { implications = JSON.parse(A.adjustments(S.team)).adjustments; } catch { /* no data */ }
   return {
-    data_note: S.synthetic ? "synthetic sample data with planted tendencies (not real matches)" : "loaded match files",
+    data_note: S.synthetic ? "synthetic sample data with planted tendencies (not real matches)" : S.grid ? "real professional matches recorded by GRID" : "loaded match files",
+    compared_with_professional_teams: p.vs_league.length ? { season: p.league_season, traits: p.vs_league.map((x) => ({ trait: x.code, value: r2(x.value), league_average: r2(x.league_mean), percentile: Math.round(x.percentile * 100), certainty: r2(x.certainty) })) } : undefined,
     team: p.team,
     games: p.games,
     sides_played: { blue: p.blue_games, red: p.red_games },
     tendency: Object.fromEntries(Object.entries(p.tendency).map(([k, v]) => [k, Array.isArray(v) ? v.map(r2) : r2(v)])),
     jungle: {
       start_side: { topside: j.topside, botside: j.botside, unknown: j.unknown_start },
-      level1_invades: j.invades,
-      first_gank_counts: { top: j.first_gank[0], mid: j.first_gank[1], bot: j.first_gank[2], none_before_8min: j.no_gank },
-      mean_first_gank_s: { top: r2(j.mean_first_gank_s[0]), mid: r2(j.mean_first_gank_s[1]), bot: r2(j.mean_first_gank_s[2]) },
+      level1_invades: j.low_resolution ? "cannot be seen at this position resolution" : j.invades,
+      ...(j.low_resolution ? { first_ganks: "cannot be seen at this position resolution" } : {
+        first_gank_counts: { top: j.first_gank[0], mid: j.first_gank[1], bot: j.first_gank[2], none_before_8min: j.no_gank },
+        mean_first_gank_s: { top: r2(j.mean_first_gank_s[0]), mid: r2(j.mean_first_gank_s[1]), bot: r2(j.mean_first_gank_s[2]) },
+      }),
       path_clusters: j.clusters.map((c) => ({ side: c.side, first_camps: c.signature, start_half: c.start_half, games: c.count, share: r2(c.share) })),
-      per_game: j.per_game.map((g) => ({ game: g.match_id, side: g.side, camps: g.camps.slice(0, 4), start_half: g.start_half, invaded: g.invaded, first_gank: g.first_lane ? { lane: g.first_lane, at_s: Math.round(g.first_lane_ms / 1000) } : null })),
+      per_game: j.per_game.map((g) => ({ game: g.match_id, side: g.side, camps: g.camps.slice(0, 4), start_half: g.start_half, ...(j.low_resolution ? {} : { invaded: g.invaded }), first_gank: g.first_lane && !j.low_resolution ? { lane: g.first_lane, at_s: Math.round(g.first_lane_ms / 1000) } : null })),
       position_sample_interval_ms: j.sample_interval_ms,
       low_resolution: j.low_resolution,
     },
@@ -558,8 +709,8 @@ function draftContext() {
       ? {
           for: { side: S.recs.side, team: S.recs.us ? "us" : "opponent", action: S.recs.action },
           search: { depth: S.recs.depth, nodes: S.recs.nodes },
-          value_meaning: "minimax difference in ARGUS composition score from the acting side's view (not a win probability)",
-          items: S.recs.recs.map((r) => ({ champ: champName(r.champ), value: r2(r.value), immediate_gain: r2(r.immediate), roles: champs[r.champ].roles, attributes: named(champs[r.champ].attrs), expected_reply: r.line.slice(0, 4).map(champName) })),
+          value_meaning: `minimax difference in ARGUS composition score${S.meta ? " plus how often professionals pick or ban the champion" : ""} from the acting side's view (not a win probability)`,
+          items: S.recs.recs.map((r) => ({ champ: champName(r.champ), value: r2(r.value), immediate_gain: r2(r.immediate), ...(r.presence != null ? { professional_draft_presence: r2(r.presence) } : {}), roles: champs[r.champ].roles, attributes: named(champs[r.champ].attrs), expected_reply: r.line.slice(0, 4).map(champName) })),
         }
       : null,
     scouting_adjustments: d.adjustments,
@@ -572,6 +723,80 @@ export function assistContext(tab) {
   if (tab === "scenarios") return scenariosContext();
   if (tab === "simulate") return simulationContext();
   return macroContext();
+}
+
+// ---------------------------------------------------------------- team report
+
+function reportScouting(team) {
+  const p = JSON.parse(A.profile(team)), j = p.jungle, td = p.tendency;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 720;
+  const mini = new Minimap(canvas);
+  const image = (draw) => { mini.render(draw); return canvas.toDataURL("image/png"); };
+  // The buffers in Wasm memory are shared with the map on screen: copy, and let it redraw afterwards.
+  const idx = JSON.parse(A.compute_tracks(team));
+  const view = tracksView();
+  const tracks = idx.tracks.filter((x) => x.kind === "cluster").slice(0, 3).map((x, i) => ({ pts: view.slice(x.offset, x.offset + x.points * 2), color: clusterHex(i), width: 4, ticks: true, label: `${x.label} ×${x.count}` }));
+  const maps = [{ src: image({ tracks }), caption: t("rep_map_paths"), legend: tracks.map((x) => ({ color: x.color, label: x.label })) }];
+  const heat = JSON.parse(A.compute_ward_heatmap(team, "dragon", 60));
+  maps.push({ src: image({ heat: heatView(), peak: heat.peak, ramp: RAMP_BLUE }), caption: t("rep_map_wards"), legend: [] });
+
+  const facts = [[t("card_start"), startText(j)], [t("card_invade"), invadeText(j)]];
+  if (td.ganks_reliable) facts.push([t("card_gank"), ["lane_top", "lane_mid", "lane_bot"].map((k, i) => `${t(k)} ${j.first_gank[i]}`).join(" · ")]);
+  else facts.push([t("card_gank"), t("not_visible")]);
+  facts.push([t("card_vision"), visionText(p)], [t("card_lanes"), t("v_lanes", { a: pct(td.adc_mid_rate), b: pct(td.lane_swap_rate) })]);
+  if (!p.vs_league.length) facts.push([t("card_aggr"), aggressionText(td)]);
+  const notes = [];
+  if (j.low_resolution) notes.push(t("low_res", { s: Math.round(j.sample_interval_ms / 1000) }));
+  if (heat.estimated_positions) notes.push(t("est_pos", { n: heat.estimated_positions }));
+  return {
+    facts, notes, maps,
+    league: p.vs_league.length ? { title: t("league_title", { y: p.league_season }), rows: leagueRows(p).map((r) => [r.label, r.value, r.average, r.words]), note: t("league_note", { n: p.games }) } : null,
+    formation: [[t("s131"), pct(p.split.one_three_one)], [t("s14"), pct(p.split.one_four)], [t("sgroup"), pct(p.split.grouped)], [t("sother"), pct(p.split.other)]],
+    pool: ROLES.map((r) => [t(r), p.champion_pool.filter((c) => c.role === r).map((c) => `${c.champion} (${c.games})`).join(", ")]),
+    games: {
+      head: [t("game"), t("side_filter"), t("start"), t("first3"), t("first_gank")],
+      rows: j.per_game.map((g) => [g.match_id, t(g.side), g.start_half ? t(`${g.start_half}side`) : t("none"), g.camps.slice(0, 3).join(" › ") || t("none"), !td.ganks_reliable ? "—" : g.first_lane ? `${t(`lane_${g.first_lane}`)} ${mmss(g.first_lane_ms / 1000)}` : t("none")]),
+    },
+    implications: JSON.parse(A.adjustments(team)).adjustments.map(adjText),
+  };
+}
+
+function reportDraft() {
+  const d = S.draft;
+  const names = (ids) => ids.map(champName).join(", ");
+  const who = (us) => `${t(us ? "us" : "them")}${(us ? d.us_team : d.them_team) ? ` (${us ? d.us_team : d.them_team})` : ""}`;
+  const games = d.games.map((g) => ({ title: `G${g.number} · ${t(g.us_side + "_side")}`, rows: [[who(true), names(g.us_bans), names(g.us_picks)], [who(false), names(g.them_bans), names(g.them_picks)]], warnings: [] }));
+  if (d.step > 0) {
+    const bans = (side) => d.steps.filter((s) => s.done && s.side === side && s.action === "ban").map((s) => (s.champ != null ? champName(s.champ) : t("rep_skipped"))).join(", ");
+    const them = d.us_side === "blue" ? "red" : "blue";
+    games.push({
+      title: `G${d.game} · ${t(d.us_side + "_side")}${d.complete ? "" : ` · ${d.step}/20`}`,
+      rows: [[who(true), bans(d.us_side), names(d.picked[d.us_side])], [who(false), bans(them), names(d.picked[them])]],
+      warnings: d.picked[d.us_side].length ? d.comps[d.us_side].warnings.map(warnText) : [],
+    });
+  }
+  return { games };
+}
+
+function buildReport() {
+  const { us, them } = matchup();
+  const now = new Date();
+  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const title = t("rep_head", { us: us || "—", them: them || "—" });
+  const n = S.teams?.find((x) => x.team === them)?.games ?? 0;
+  let scouting = null;
+  try {
+    if (them) scouting = reportScouting(them);
+  } finally {
+    renderMacro(); // restores the shared buffers for the map on screen
+  }
+  const html = reportHtml({
+    title, subtitle: t("rep_sub", { date, n, them: them || "—" }), notes: S.synthetic ? [t("synthetic")] : [],
+    headings: [t("rep_scouting", { them: them || "—" }), t("rep_draft"), t("rep_plans"), t("rep_sim")],
+    scouting, draft: reportDraft(), ...scenariosReport(),
+  });
+  return { html, title, name: reportFileName(us, them, date) };
 }
 
 const STEPS = ["macro", "draft", "scenarios", "simulate"];
@@ -614,6 +839,8 @@ function relabel() {
   relabelBackground();
   relabelAssist();
   relabelSettings();
+  relabelLibrary();
+  labelDraftMeta();
   updatePerf();
 }
 
@@ -640,7 +867,7 @@ function wire() {
   $("next-step").onclick = () => switchTab(STEPS[STEPS.indexOf(currentTab) + 1]);
   $("data-menu").addEventListener("toggle", () => { if ($("data-menu").open) updatePerf(); });
   $("m-files").onchange = (e) => { if (e.target.files.length) loadFiles([...e.target.files]); e.target.value = ""; };
-  $("m-reset").onclick = () => loadSamples().catch(showError);
+  $("m-reset").onclick = () => resetToSamples().catch(showError);
   map.c.onmousemove = onMapHover;
   map.c.onmouseleave = () => ($("tooltip").hidden = true);
   $("d-new").onclick = newSeries;
@@ -670,16 +897,22 @@ async function boot() {
     initAssist({ getContext: assistContext, tab: "macro" });
     initSettings({ onChange: refreshAssistStatus });
     initScenarios({ A, getMatchup: matchup, switchTab, showError });
+    initReport({ build: buildReport, showError });
     relabel();
-    await loadSamples();
-    newSeries();
+    if (!(await loadStored())) await loadSamples();
+    await initDraftMeta();
+    initLibrary({ onLoad: loadLibraryGames, showError }); // not awaited: the app works without it
     const hash = new URLSearchParams(location.hash.slice(1));
+    // The demo helper below (#draft&auto=12) always starts from an empty draft and does not replace the stored one.
+    const demo = hash.has("auto");
+    if (demo || !restoreSeries()) newSeries();
+    S.saveDraft = !demo;
     for (const step of STEPS) if (hash.has(step)) switchTab(step);
     // Demo / screenshot helper: #draft&auto=12 applies the top recommendation 12 times.
     for (let i = 0; i < Number(hash.get("auto") || 0) && S.recs?.recs.length; i++) act(() => A.draft_apply(S.recs.recs[0].champ));
     if (hash.has("ko")) { setLang("ko"); relabel(); }
     await runHashHooks(hash);
-    window.__argus = { A, S, assist: assistDebug, assistContext, scenarios: scenarioDebug, settings: settingsDebug, switchTab, setAssistOpen }; // for automated checks
+    window.__argus = { A, S, assist: assistDebug, assistContext, scenarios: scenarioDebug, settings: settingsDebug, report: reportDebug, switchTab, setAssistOpen }; // for automated checks
     document.body.dataset.ready = "1";
   } catch (e) {
     showError(e);
