@@ -1,0 +1,166 @@
+// Which matches are loaded (samples, files, library), and what follows from a change.
+import { $, A, analysedTeam, clearError, matchup, option, refreshChampions, S, showError } from "./core.js";
+import { renderMacro } from "./scout.js";
+import { applyTeams, setDraft } from "./draft.js";
+import { Argus } from "./pkg/argus_wasm.js";
+import { t } from "./i18n.js";
+import { renderScenarios, renderSimulation } from "./scenarios.js";
+import { clearMatches, saveMatches, storedMatches } from "./store.js";
+import { fetchDraftMeta } from "./library.js";
+
+export async function loadSamples() {
+  const man = await (await fetch("samples/manifest.json")).json();
+  const texts = await Promise.all(man.files.map((f) => fetch(`samples/${f}`).then((r) => r.text())));
+  A.clear_matches();
+  const t0 = performance.now();
+  for (const s of texts) A.load_match(s);
+  S.parseMs = performance.now() - t0;
+  S.synthetic = true;
+  afterDataChange();
+}
+
+/** The matches loaded in an earlier visit; false if there are none. */
+export async function loadStored() {
+  const stored = await storedMatches();
+  const t0 = performance.now();
+  let n = 0;
+  for (const m of stored) {
+    try { A.load_match(m.text); n++; } catch (e) { console.warn(`stored match ${m.id} skipped:`, e); }
+  }
+  if (!n) return false;
+  S.parseMs = performance.now() - t0;
+  S.synthetic = false;
+  afterDataChange();
+  return true;
+}
+
+export async function resetToSamples() {
+  if (!S.synthetic && !confirm(t("reset_confirm", { n: S.matchCount }))) return;
+  clearError();
+  await loadSamples(); // first: if they cannot be fetched, nothing is lost
+  await clearMatches();
+  S.unsaved = false;
+  renderDataMenu();
+}
+
+export async function loadFiles(files) {
+  clearError();
+  // Try the files on a spare engine first: the loaded data is only touched once something is readable.
+  const readable = [], errors = [];
+  const trial = new Argus();
+  for (const f of files) {
+    try {
+      const text = await f.text();
+      readable.push({ id: JSON.parse(trial.load_match(text)).match_id, text });
+    } catch (e) { errors.push(`${f.name}: ${e.message ?? e}`); }
+  }
+  trial.free();
+  if (errors.length) showError(new Error(errors.join(" · ")));
+  if (!readable.length) return;
+  const replace = S.synthetic;
+  if (replace) { A.clear_matches(); S.synthetic = false; }
+  const t0 = performance.now();
+  for (const m of readable) A.load_match(m.text);
+  S.parseMs = performance.now() - t0;
+  afterDataChange();
+  S.unsaved = !(await saveMatches(readable, { replace }));
+  renderDataMenu();
+}
+
+/** Games from the library replace everything that is loaded; the chosen teams become the matchup. */
+export async function loadLibraryGames(list, teams) {
+  clearError();
+  A.clear_matches();
+  const t0 = performance.now();
+  for (const m of list) A.load_match(m.text);
+  S.parseMs = performance.now() - t0;
+  S.synthetic = false;
+  localStorage.setItem("argus.us", teams.us);
+  localStorage.setItem("argus.them", teams.them);
+  afterDataChange();
+  S.unsaved = !(await saveMatches(list, { replace: true }));
+  renderDataMenu();
+}
+
+// ---------------------------------------------------------------- draft statistics of the library
+
+let draftMeta = null; // text of meta.json
+const META_KEY = "argus.meta";
+
+function applyDraftMeta() {
+  const on = draftMeta && $("d-meta").checked;
+  S.meta = JSON.parse(A.load_draft_meta(on ? draftMeta : ""));
+  refreshChampions(); // professionals play some champions in more roles
+  if (S.draft) setDraft(A.draft_state());
+}
+
+export function labelDraftMeta() {
+  if (!draftMeta) return;
+  const m = S.metaInfo;
+  $("d-meta-text").textContent = t("meta_on", { p: m.patch, n: m.games.toLocaleString() });
+}
+
+export async function initDraftMeta() {
+  draftMeta = await fetchDraftMeta();
+  if (!draftMeta) return;
+  try {
+    S.metaInfo = JSON.parse(A.load_draft_meta(draftMeta));
+  } catch (e) {
+    console.warn("draft statistics ignored:", e);
+    draftMeta = null;
+    return;
+  }
+  $("d-meta").checked = localStorage.getItem(META_KEY) !== "0";
+  $("d-meta-label").hidden = false;
+  $("d-meta").onchange = () => {
+    localStorage.setItem(META_KEY, $("d-meta").checked ? "1" : "0");
+    applyDraftMeta();
+  };
+  labelDraftMeta();
+  applyDraftMeta();
+}
+
+export function renderDataMenu() {
+  const n = S.matchCount ?? 0;
+  $("data-label").textContent = t(S.synthetic ? "data_label_sample" : "data_label", { n });
+  $("data-menu").classList.toggle("sample", !!S.synthetic);
+  $("data-note").textContent = t(S.synthetic ? "synthetic" : S.grid ? "data_grid" : "data_real");
+  $("m-count").textContent = t("matches_loaded", { n });
+  $("m-unsaved").hidden = !S.unsaved;
+}
+
+function afterDataChange() {
+  const teams = JSON.parse(A.teams());
+  const matches = JSON.parse(A.matches());
+  S.matchCount = matches.length;
+  S.grid = matches.length > 0 && matches.every((m) => m.match_id.startsWith("GRID-"));
+  S.teams = teams;
+  renderDataMenu();
+  // League average of pre-dragon wards, for context on the vision card.
+  const vals = teams.map((x) => JSON.parse(A.profile(x.team)).tendency.dragon_wards_per_window);
+  S.leagueVision = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+  fillMatchup(teams);
+}
+
+function fillMatchup(teams) {
+  const saved = { us: localStorage.getItem("argus.us") ?? $("g-us").value, them: localStorage.getItem("argus.them") ?? $("g-them").value };
+  const has = (n) => teams.some((x) => x.team === n);
+  const us = has(saved.us) ? saved.us : teams.find((x) => x.team === "Team Azure")?.team ?? teams[0]?.team ?? "";
+  const them = has(saved.them) && saved.them !== us ? saved.them : teams.find((x) => x.team !== us && x.team === "Red Lynx")?.team ?? teams.find((x) => x.team !== us)?.team ?? "";
+  const opts = (sel) => option("", "—", !sel) + teams.map((x) => option(x.team, `${x.team} · ${t("games_n", { n: x.games })}`, x.team === sel)).join("");
+  $("g-us").innerHTML = opts(us);
+  $("g-them").innerHTML = opts(them);
+  onMatchupChange();
+}
+
+export function onMatchupChange() {
+  const m = matchup();
+  localStorage.setItem("argus.us", m.us);
+  localStorage.setItem("argus.them", m.them);
+  S.matchup = { "g-us": m.us, "g-them": m.them };
+  S.team = analysedTeam();
+  applyTeams();
+  renderMacro();
+  renderScenarios();
+  renderSimulation();
+}

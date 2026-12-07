@@ -3,6 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Only this site's own code runs, and the page talks to nobody else. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>ARGUS — Scout · Draft · Plan · Simulate</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -60,7 +62,7 @@
     <p id="tab-hint" class="hint"></p>
     <button id="next-step" class="primary"></button>
   </section>
-  <div id="error" class="error" hidden></div>
+  <div id="error" class="error" role="alert" hidden></div>
 
   <!-- ============================ 1 · SCOUT ============================ -->
   <main id="tab-macro" class="tab on">
@@ -236,6 +238,7 @@
         <button id="sim-run" class="primary wide" data-i18n="sim_run"></button>
         <div id="sim-inputs" class="small"></div>
         <div class="note info small" data-i18n="sim_caveat"></div>
+        <details class="small"><summary data-i18n="sim_basis"></summary><p data-i18n="sim_basis_yes"></p><p data-i18n="sim_basis_no"></p><p data-i18n="sim_basis_open"></p></details>
       </div>
       <div class="sim-main">
         <div id="sim-empty" class="empty"></div>

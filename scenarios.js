@@ -7,6 +7,7 @@ const LIB_KEY = "argus.scenarios.v1";
 const SERIES_HEX = ["#338ced", "#e76624", "#00a888"]; // validated categorical slots (dark)
 const BASE_HEX = "#8a8a8a";
 const MAX_SIM = 3;
+const NOTICEABLE = 0.015; // as in scenario-core: smaller differences are noise
 export const PLAN_FIELDS = {
   jungle_start: ["topside", "botside"],
   level1: ["invade", "defend", "standard"],
@@ -67,6 +68,9 @@ function texts(s) {
   const e0 = s.evidence?.[0] ?? {};
   const lane = laneLabel(e0.lane);
   const evidence = (s.evidence ?? []).map((e) => {
+    // "more:grouped" / "less:grouped": the opponent compared with all professional teams.
+    const league = /^(more|less):(\w+)$/.exec(e.code);
+    if (league) return t(`ev_${league[1]}`, { trait: t(`tr_${league[2]}`), pct: pct(e.value) });
     const vars = { lane: laneLabel(e.lane), pct: pct(e.value), v: Number(e.value).toFixed(2), t: mmss(e.value) };
     return t(`ev_${e.code}`, vars);
   });
@@ -75,7 +79,8 @@ function texts(s) {
 
 function add(list) {
   const m = getMatchup();
-  for (const s of list) lib.unshift({ ...s, id: uid(), created: Date.now(), matchup: { us: m.us, them: m.them }, selected: false });
+  // On top of the library and in their own order: the first suggestion answers the opponent's most distinctive trait.
+  lib.unshift(...list.map((s) => ({ ...s, id: uid(), created: Date.now(), matchup: { us: m.us, them: m.them }, selected: false })));
   // Keep the newest batch selected for simulation (up to the limit).
   lib.forEach((s, i) => (s.selected = i < Math.min(list.length, MAX_SIM)));
   save();
@@ -384,7 +389,7 @@ function cardsHtml(ss) {
   return ss
     .map((s) => {
       const r = s.r;
-      const d = s.baseline ? `<span class="muted">${esc(t("sim_baseline_tip"))}</span>` : `<span class="delta ${s.delta >= 0 ? "up" : "down"}">${s.delta >= 0 ? "▲" : "▼"} ${pp(s.delta)} ${esc(t("sim_vs_base"))}</span>`;
+      const d = s.baseline ? `<span class="muted">${esc(t("sim_baseline_tip"))}</span>` : Math.abs(s.delta) < NOTICEABLE ? `<span class="muted">${esc(t("sim_same", { d: pp(s.delta) }))}</span>` : `<span class="delta ${s.delta >= 0 ? "up" : "down"}">${s.delta >= 0 ? "▲" : "▼"} ${pp(s.delta)} ${esc(t("sim_vs_base"))}</span>`;
       const metric = (k, v) => `<div><span>${esc(t(k))}</span><b>${v}</b></div>`;
       return `<div class="sim-card${s.baseline ? " base" : ""}">
         <div class="name"><i style="background:${s.color}"></i>${esc(s.name)}</div>
@@ -397,7 +402,7 @@ function cardsHtml(ss) {
           ${metric("sim_m_dragons", `${r.dragons_us.toFixed(1)} : ${r.dragons_them.toFixed(1)}`)}
           ${metric("sim_m_baron", `${r.barons_us.toFixed(2)} : ${r.barons_them.toFixed(2)}`)}
           ${metric("sim_m_their_gank", r.their_gank_success == null ? "—" : pct(r.their_gank_success))}
-          ${metric("sim_m_fb", pct(r.first_blood_us))}
+          ${metric("sim_m_fb", r.first_blood_any > 0 ? pct(r.first_blood_us) : "–")}
         </div>
       </div>`;
     })
@@ -490,7 +495,7 @@ function tuningHtml(ss) {
 function tableHtml(ss) {
   const rows = [
     ["sim_win_est", (r) => `${pct(r.win_rate, 1)} (${pct(r.win_ci95[0], 1)}–${pct(r.win_ci95[1], 1)})`],
-    ["sim_m_fb", (r) => pct(r.first_blood_us)],
+    ["sim_m_fb", (r) => (r.first_blood_any > 0 ? pct(r.first_blood_us) : "–")],
     ["sim_m_invade", (r) => (r.level1_invade_success == null ? "—" : pct(r.level1_invade_success))],
     ["sim_m_their_gank", (r) => (r.their_gank_success == null ? "—" : pct(r.their_gank_success))],
     ["sim_m_our_gank", (r) => (r.our_gank_success == null ? "—" : pct(r.our_gank_success))],
@@ -532,7 +537,7 @@ export function simulationContext() {
   const ss = series();
   if (!ss.length) throw new Error("no simulation has been run yet");
   return {
-    model_note: "heuristic Monte-Carlo plan model for comparing plans — not a prediction of real matches",
+    model_note: "heuristic Monte-Carlo plan model for comparing plans — not a prediction of real matches; win-rate differences below 1.5 points are noise",
     runs: simOut.runs,
     seed: simOut.seed,
     inputs: simOut.inputs,
