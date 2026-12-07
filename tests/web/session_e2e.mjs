@@ -42,7 +42,42 @@ async function upload(...files) {
 try {
   browser = await launchEdge({ port: CDP_PORT, profile: "target/edge-session" });
   const { ev, call, until, shot } = browser;
-  check("app boots", !!(await browser.open(URL_)));
+
+  // ---- first visit: usable with the first matchup, the other samples follow
+  const late = await browser.send("Page.addScriptToEvaluateOnNewDocument", { source: `{ const real = window.fetch; window.fetch = (u, o) => /S(13|23)-/.test(String(u)) ? new Promise((r) => (window.__go ??= []).push(() => r(real(u, o)))) : real(u, o); }` });
+  const count = () => ev(`JSON.parse(window.__argus.A.matches()).length`);
+  const firstVisit = async () => {
+    await browser.send("Page.navigate", { url: "about:blank" });
+    await browser.send("Storage.clearDataForOrigin", { origin: URL_.slice(0, -1), storageTypes: "local_storage,indexeddb" });
+    await browser.send("Page.navigate", { url: URL_ });
+    return until(`document.body.dataset.usable === "1" && window.__go?.length === 16`, 30000);
+  };
+  check("app boots", !!(await firstVisit()));
+  const early = await call(() => ({ n: JSON.parse(window.__argus.A.matches()).length, them: window.__argus.S.draft.them_team, recs: window.__argus.S.recs.recs.length, text: document.getElementById("m-count").textContent, ready: document.body.dataset.ready }));
+  check("first visit: usable after the 8 games of the first matchup", early.n === 8 && early.recs > 0 && /16 more/.test(early.text) && !early.ready, JSON.stringify(early));
+  await ev(`document.getElementById("d-apply-top").click(); window.__go.forEach((f) => f()); true`);
+  await until(`document.body.dataset.ready === "1"`);
+  const full = await call(() => ({ step: window.__argus.S.draft.step, them: window.__argus.S.draft.them_team, text: document.getElementById("m-count").textContent }));
+  check("the other samples arrive without touching the work done since", (await count()) === 24 && full.step === 1 && full.them === early.them && !/more/.test(full.text), JSON.stringify(full));
+  await firstVisit();
+  await upload("a.json");
+  await ev(`window.__go.forEach((f) => f()); true`);
+  await until(`document.body.dataset.ready === "1"`);
+  check("late samples do not mix with a loaded file", (await count()) === 1 && !(await ev(`window.__argus.S.synthetic`)));
+  await call(() => window.__argus.scenarios.generateFromData());
+  const few = await call(() => ({ status: document.getElementById("sc-status").textContent, plans: window.__argus.scenarios.lib.map((s) => s.template).join() }));
+  check("one game gives general plans and says so", /general plans: 1 game/.test(few.status) && few.plans === "standard_control,early_tempo,vision_control", JSON.stringify(few));
+  await browser.send("Page.removeScriptToEvaluateOnNewDocument", late);
+  await browser.send("Page.navigate", { url: "about:blank" });
+  await browser.send("Storage.clearDataForOrigin", { origin: URL_.slice(0, -1), storageTypes: "local_storage,indexeddb" });
+  await browser.open(URL_);
+
+  // ---- the sample teams have different habits and get different plans
+  const own = await call(() => JSON.parse(window.__argus.A.teams()).map(({ team }) => { const e = document.getElementById("g-them"), u = document.getElementById("g-us"); u.value = ""; e.value = team; e.dispatchEvent(new Event("change")); return JSON.parse(window.__argus.A.scenario_suggest()).scenarios.map((s) => s.template).join(); }));
+  check("the three sample teams get three different sets of plans", new Set(own).size === 3, own.join(" | "));
+  await ev(`localStorage.clear(); true`);
+  await browser.send("Page.navigate", { url: "about:blank" });
+  await browser.open(URL_);
 
   // ---- matches and draft
   await upload("a.json", "b.json");
@@ -93,6 +128,18 @@ try {
   check("accepting starts a new series", (await answer(true, "d-new")) === 1 && (await state()).game === 1);
   check("an empty series is replaced without a question", (await answer(false, "d-new")) === 0);
 
+  // ---- and what was thrown away can be brought back
+  await ev(`document.getElementById("d-apply-top").click(); document.getElementById("d-apply-top").click(); true`);
+  const thrown = (await state()).series;
+  await answer(true, "d-new");
+  check("a discarded draft is offered again, also after a reload", (await state()).step === 0 && (await reload()).step === 0 && !(await ev(`document.getElementById("d-restore").hidden`)));
+  await ev(`document.getElementById("d-apply-top").click(); true`);
+  const other = (await state()).series;
+  await ev(`document.getElementById("d-restore").click(); true`);
+  check("bringing it back puts the current one aside", (await state()).series === thrown && (await ev(`localStorage.getItem("argus.series.discarded")`)) === other);
+  await ev(`document.getElementById("d-restore").click(); true`);
+  check("the two can be swapped again", (await state()).series === other);
+
   // ---- a draft made with the professional roles opens without them
   const pro = { mode: "off", best_of: 1, us_side: "blue", games: [], moves: [null, null, null, null, null, null, "Brand", "Ornn", "Vi", "Syndra", "Alistar"] };
   await ev(`localStorage.setItem("argus.series.v1", ${JSON.stringify(JSON.stringify({ series: JSON.stringify(pro), link: true }))}); true`);
@@ -114,6 +161,18 @@ try {
     return { focused, one, again, two: window.__argus.S.draft.step, alert: document.getElementById("error").getAttribute("role") };
   });
   check("recommendations work with the keyboard, and the focus stays in the list", key.focused && key.one === 1 && key.again && key.two === 2 && key.alert === "alert", JSON.stringify(key));
+
+  const steps = await call(() => {
+    window.__argus.switchTab("macro");
+    const out = [];
+    for (const key of ["ArrowRight", "End", "ArrowRight", "ArrowLeft", "Home"]) {
+      document.querySelector('.tabs [aria-selected="true"]').dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      const tab = document.activeElement, panel = document.getElementById(tab.getAttribute("aria-controls"));
+      out.push(`${tab.dataset.tab}:${panel.classList.contains("on") && panel.getAttribute("role") === "tabpanel"}`);
+    }
+    return out.join();
+  });
+  check("the steps work with the arrow keys and name their panels", steps === "draft:true,simulate:true,macro:true,simulate:true,macro:true", steps);
 
   // ---- a team does not play itself
   const self = await call(() => {
@@ -182,6 +241,7 @@ try {
   });
   check("report names the matchup and has four sections", r.h1 === `${r.us} vs ${r.them}` && r.h2 === 4, r.h1);
   check("report has both maps, the picks, three plans and the simulation", r.imgs.length === 2 && r.imgs.every((w) => w === 720) && r.text.includes(r.pick) && r.plans === 3 && /95|–/.test(r.text) && r.text.includes("2000"), JSON.stringify({ ...r, text: r.text.length }));
+  check("report says what the simulation rests on", r.text.includes("What the model is based on") && r.text.includes("Assumptions without a usable sample"));
   check("report stands on its own: no scripts, nothing loaded from elsewhere", r.scripts === 0 && !r.external);
   check("report fits its frame", r.wide <= 0, String(r.wide));
   check("the map on screen is unchanged", (await map()) === shownBefore);

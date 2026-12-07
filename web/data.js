@@ -8,15 +8,42 @@ import { renderScenarios, renderSimulation } from "./scenarios.js";
 import { clearMatches, saveMatches, storedMatches } from "./store.js";
 import { fetchDraftMeta } from "./library.js";
 
-export async function loadSamples() {
+let version = 0; // counts what was loaded, so that late samples do not land in other data
+
+/**
+ * Loads the sample games. With `quick` only those of the first matchup; the returned function fetches the others. Call it when the app is
+ * usable: they would hold up everything else on a slow line. They are dropped if other matches were loaded in the meantime.
+ */
+export async function loadSamples({ quick = false } = {}) {
   const man = await (await fetch("samples/manifest.json")).json();
-  const texts = await Promise.all(man.files.map((f) => fetch(`samples/${f}`).then((r) => r.text())));
-  A.clear_matches();
+  const get = (files) => Promise.all(files.map(async (f) => {
+    const r = await fetch(`samples/${f}`);
+    if (!r.ok) throw new Error(`samples/${f}: HTTP ${r.status}`);
+    return r.text();
+  }));
+  const first = quick ? man.games_per_pair : man.files.length;
+  const texts = await get(man.files.slice(0, first));
   const t0 = performance.now();
+  A.clear_matches();
   for (const s of texts) A.load_match(s);
   S.parseMs = performance.now() - t0;
   S.synthetic = true;
+  S.pending = man.files.length - texts.length;
   afterDataChange();
+  const mine = version;
+  return () => S.pending && mine === version ? get(man.files.slice(first)).then((more) => {
+    if (mine !== version) return;
+    const t1 = performance.now();
+    for (const s of more) A.load_match(s);
+    S.parseMs += performance.now() - t1;
+    S.pending = 0;
+    afterDataChange();
+  }).catch((e) => {
+    console.warn("further samples not loaded:", e);
+    if (mine !== version) return;
+    S.pending = 0;
+    renderDataMenu();
+  }) : Promise.resolve();
 }
 
 /** The matches loaded in an earlier visit; false if there are none. */
@@ -30,6 +57,7 @@ export async function loadStored() {
   if (!n) return false;
   S.parseMs = performance.now() - t0;
   S.synthetic = false;
+  S.pending = 0;
   afterDataChange();
   return true;
 }
@@ -58,7 +86,7 @@ export async function loadFiles(files) {
   if (errors.length) showError(new Error(errors.join(" · ")));
   if (!readable.length) return;
   const replace = S.synthetic;
-  if (replace) { A.clear_matches(); S.synthetic = false; }
+  if (replace) { A.clear_matches(); S.synthetic = false; S.pending = 0; }
   const t0 = performance.now();
   for (const m of readable) A.load_match(m.text);
   S.parseMs = performance.now() - t0;
@@ -75,6 +103,7 @@ export async function loadLibraryGames(list, teams) {
   for (const m of list) A.load_match(m.text);
   S.parseMs = performance.now() - t0;
   S.synthetic = false;
+  S.pending = 0;
   localStorage.setItem("argus.us", teams.us);
   localStorage.setItem("argus.them", teams.them);
   afterDataChange();
@@ -125,11 +154,12 @@ export function renderDataMenu() {
   $("data-label").textContent = t(S.synthetic ? "data_label_sample" : "data_label", { n });
   $("data-menu").classList.toggle("sample", !!S.synthetic);
   $("data-note").textContent = t(S.synthetic ? "synthetic" : S.grid ? "data_grid" : "data_real");
-  $("m-count").textContent = t("matches_loaded", { n });
+  $("m-count").textContent = t("matches_loaded", { n }) + (S.pending ? ` · ${t("samples_pending", { n: S.pending })}` : "");
   $("m-unsaved").hidden = !S.unsaved;
 }
 
 function afterDataChange() {
+  version++;
   const teams = JSON.parse(A.teams());
   const matches = JSON.parse(A.matches());
   S.matchCount = matches.length;

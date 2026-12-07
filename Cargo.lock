@@ -45,6 +45,7 @@ dependencies = [
  "argus-wasm",
  "draft-core",
  "macro-core",
+ "scenario-core",
  "serde",
  "serde_json",
 ]

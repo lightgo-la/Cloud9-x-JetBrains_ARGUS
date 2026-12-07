@@ -295,34 +295,59 @@ pub fn run(dir: &Path, riot: &Path) -> Result<bool, String> {
     Ok(book.failures() == 0)
 }
 
-/// Different opponents have to get different plans: the question that showed the old simulator gave one answer to everybody.
+/// Plans against a team have to be about that team: what half of its games suggests should show in the other half, too, and more often
+/// than in the games of other teams. (That plans merely differ from team to team proves nothing: noise differs as well.)
 fn plans(corpus: &argus_grid::library::Corpus, book: &mut Book) -> Result<(), String> {
     use argus_wasm::engine::Engine;
-    let mut teams: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (i, g) in corpus.games.iter().enumerate().filter(|(_, g)| g.patch.starts_with("16.")) {
-        for s in Side::BOTH {
-            teams.entry(corpus.team(g, s)).or_default().push(i);
-        }
-    }
-    let mut sets: BTreeMap<String, usize> = BTreeMap::new();
-    let mut first: BTreeMap<String, usize> = BTreeMap::new();
-    let mut n = 0;
-    for (team, idx) in teams.iter().filter(|(_, v)| v.len() >= MIN_TEAM_GAMES) {
+    use scenario_core::suggest::{MIN_CONFIDENCE, suggest_from};
+    use scenario_core::{Comp, Opponent};
+    type Leaning = Vec<(&'static str, f32)>;
+    const OPPOSITE: [(&str, &str); 3] = [("match_aggression", "press_passive"), ("avoid_vision", "own_the_river"), ("break_split", "stretch_group")];
+    let leaning = |team: &str, idx: &[usize]| -> Result<Leaning, String> {
         let mut e = Engine::new();
-        for &i in idx.iter().rev().take(20) {
+        for &i in idx {
             let g = &corpus.games[i];
             let doc = convert::to_doc(g, &corpus.roles[i], [corpus.team(g, Side::Blue), corpus.team(g, Side::Red)], "");
             e.load_match(&serde_json::to_string(&doc).map_err(|e| e.to_string())?)?;
         }
         e.set_teams("", team, true);
         let v: serde_json::Value = serde_json::from_str(&e.scenario_suggest_json()).map_err(|e| e.to_string())?;
-        let names: Vec<&str> = v["scenarios"].as_array().into_iter().flatten().filter_map(|s| s["template"].as_str()).collect();
-        *first.entry(names.first().copied().unwrap_or("").to_string()).or_default() += 1;
-        *sets.entry(names.join(" + ")).or_default() += 1;
-        n += 1;
+        let opp: Opponent = serde_json::from_value(v["inputs"]["opponent"].clone()).map_err(|e| e.to_string())?;
+        Ok(suggest_from(&opp, &Comp::neutral(), &Comp::neutral(), 0.5).into_iter().filter_map(|s| Some((s.template, s.confidence?))).collect())
+    };
+    println!("
+Plans made for a team, seen again in the other half of its games (threshold chosen on 2025):");
+    for (season, major) in [("2025", "15."), ("2026", "16.")] {
+        let mut teams: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (i, g) in corpus.games.iter().enumerate().filter(|(_, g)| g.patch.starts_with(major)) {
+            for s in Side::BOTH {
+                teams.entry(corpus.team(g, s)).or_default().push(i);
+            }
+        }
+        let mut halves: Vec<[Leaning; 2]> = Vec::new();
+        for (team, idx) in teams.iter().filter(|(_, v)| v.len() >= MIN_TEAM_GAMES) {
+            let half = |k: usize| idx.iter().rev().skip(k).step_by(2).take(20).copied().collect::<Vec<_>>();
+            halves.push([leaning(team, &half(0))?, leaning(team, &half(1))?]);
+        }
+        let has = |l: &Leaning, t: &str| l.iter().any(|x| x.0 == t);
+        let (mut n, mut again, mut opposite, mut others, mut others_again) = (0usize, 0usize, 0usize, 0usize, 0usize);
+        for (i, h) in halves.iter().enumerate() {
+            for k in 0..2 {
+                for (t, _) in h[k].iter().filter(|x| x.1 >= MIN_CONFIDENCE) {
+                    n += 1;
+                    again += has(&h[1 - k], t) as usize;
+                    opposite += OPPOSITE.iter().any(|(a, b)| (a == t && has(&h[1 - k], b)) || (b == t && has(&h[1 - k], a))) as usize;
+                    for o in halves.iter().enumerate().filter(|o| o.0 != i) {
+                        others += 1;
+                        others_again += has(&o.1[1 - k], t) as usize;
+                    }
+                }
+            }
+        }
+        let share = |a: usize, b: usize| a as f64 / b.max(1) as f64;
+        let (same, chance, contra) = (share(again, n), share(others_again, others), share(opposite, n));
+        println!("  {season}: {n} plans from {} teams; seen again {:.0} % (in other teams' games {:.0} %), opposite {:.0} %", halves.len(), 100.0 * same, 100.0 * chance, 100.0 * contra);
+        book.check("plans: made for a team, seen again in its other games", n >= halves.len() && same >= 0.6 && same >= 1.8 * chance && contra <= 0.15, || format!("{season}: {n} {same:.2} {chance:.2} {contra:.2}"));
     }
-    println!("\nPlans suggested against {n} teams of 2026: {} different sets; first suggestion {first:?}", sets.len());
-    let most = first.values().max().copied().unwrap_or(0);
-    book.check("plans: suggestions depend on the opponent", sets.len() * 3 >= n && most * 2 <= n, || format!("{sets:?}"));
     Ok(())
 }

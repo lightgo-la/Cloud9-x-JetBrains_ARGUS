@@ -226,9 +226,10 @@ impl Engine {
             formation: [t.split_131, t.split_14, t.grouped],
             early_aggression: t.early_aggression,
             ganks_reliable: t.ganks_reliable,
+            enough_games: p.games >= scenario_core::suggest::MIN_GAMES,
             traits: (!p.vs_league.is_empty()).then(|| {
                 use macro_core::baseline::Trait;
-                let at = |code: Trait| p.vs_league.iter().find(|x| x.code == code).map(|x| scenario_core::Place { z: x.z, percentile: x.percentile }).unwrap_or(scenario_core::Place { z: 0.0, percentile: 0.5 });
+                let at = |code: Trait| p.vs_league.iter().find(|x| x.code == code).map(|x| scenario_core::Place { z: x.z, percentile: x.percentile, certainty: x.certainty }).unwrap_or(scenario_core::Place { z: 0.0, percentile: 0.5, certainty: 0.0 });
                 scenario_core::Traits {
                     topside_start: at(Trait::TopsideStart),
                     enemy_jungle: at(Trait::EnemyJungle),

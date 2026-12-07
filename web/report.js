@@ -51,7 +51,7 @@ export function reportHtml(d) {
           ${list(t("sc_win_conditions"), p.win_conditions)}${list(t("sc_risks"), p.risks)}${p.opponent_response ? `<p><b>${esc(t("sc_response"))}</b> ${esc(p.opponent_response)}</p>` : ""}${list(t("sc_evidence"), p.evidence)}</div>`)
         .join("")
     : `<p class="muted">${esc(t("rep_no_plans"))}</p>`;
-  const sim = d.sim ? `${notes([t("sim_caveat")])}${table(d.sim.head, d.sim.rows)}<p class="muted small">${esc(d.sim.meta)}</p>` : `<p class="muted">${esc(t("rep_no_sim"))}</p>`;
+  const sim = d.sim ? `${notes([t("sim_caveat")])}${table(d.sim.head, d.sim.rows)}<p class="muted small">${esc(d.sim.meta)}</p><h3>${esc(t("sim_basis"))}</h3>${["sim_basis_yes", "sim_basis_no", "sim_basis_open"].map((k) => `<p class="small">${esc(t(k))}</p>`).join("")}` : `<p class="muted">${esc(t("rep_no_sim"))}</p>`;
   return `<!doctype html>
 <html lang="${esc(getLang())}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(d.title)}</title><style>${CSS}</style></head>
 <body><h1>${esc(d.title)}</h1><p class="muted">${esc(d.subtitle)}</p>${notes(d.notes)}

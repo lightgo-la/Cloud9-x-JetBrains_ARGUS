@@ -99,6 +99,13 @@ pub struct Opponent {
     /// Where the team stands among professional teams, if that is known.
     #[serde(default)]
     pub traits: Option<Traits>,
+    /// False if too few games were seen to speak of habits (see `suggest::MIN_GAMES`).
+    #[serde(default = "yes")]
+    pub enough_games: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A team's place on one trait among the teams of its season.
@@ -107,6 +114,9 @@ pub struct Place {
     /// Distance from the average in standard deviations between teams, corrected for the number of games.
     pub z: f32,
     pub percentile: f32,
+    /// 0..1: how much of the observed difference counts after this many games (0: nothing is known).
+    #[serde(default)]
+    pub certainty: f32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
@@ -134,6 +144,7 @@ impl Default for Opponent {
             early_aggression: 0.4,
             ganks_reliable: true,
             traits: None,
+            enough_games: true,
         }
     }
 }

@@ -16,6 +16,7 @@ macro-core.workspace = true
 draft-core.workspace = true
 argus-sim.workspace = true
 argus-grid.workspace = true
+scenario-core.workspace = true
 argus-wasm = { path = "../argus-wasm" }
 
 [lints]

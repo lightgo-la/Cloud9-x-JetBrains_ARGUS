@@ -66,6 +66,18 @@ export function saveSeries(series, link) {
   }
 }
 
+const DISCARDED_KEY = "argus.series.discarded";
+export const discardedSeries = () => localStorage.getItem(DISCARDED_KEY);
+/** The draft that was thrown away last, so that it can be brought back; null: there is none. */
+export function keepDiscarded(series) {
+  try {
+    if (series) localStorage.setItem(DISCARDED_KEY, series);
+    else localStorage.removeItem(DISCARDED_KEY);
+  } catch (e) {
+    console.warn("discarded draft not kept:", e);
+  }
+}
+
 /** `{ series: string, link: boolean }` or null. The engine validates the series when it is restored. */
 export function storedSeries() {
   try {

@@ -41,6 +41,7 @@ label.file { position: relative; background: #2b2b2b; border: 1px solid var(--li
 label.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
 .top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 20px; padding: 8px 18px; background: rgba(25, 25, 25, 0.92); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.brand { margin: 0; font: inherit; }
 .brand b { font-size: 18px; letter-spacing: .12em; }
 .tabs { display: flex; gap: 4px; }
 .tabs button { background: transparent; border-color: transparent; padding: 6px 14px; }

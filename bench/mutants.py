@@ -24,6 +24,7 @@ MUTANTS = [
     ("scenario-core", "crates/scenario-core/src/sim.rs", "if blue == topside { size } else { -size }", "if blue == topside { -size } else { size }", "side bonus on the wrong side"),
     ("scenario-core", "crates/scenario-core/src/sim.rs", "Level3::High => -25.0,", "Level3::High => 250.0,", "high vision is free again"),
     ("scenario-core", "crates/scenario-core/src/suggest.rs", "plans.sort_by(|a, b| b.0.total_cmp(&a.0));", "plans.sort_by(|a, b| a.0.total_cmp(&b.0));", "the least distinctive trait comes first"),
+    ("scenario-core", "crates/scenario-core/src/suggest.rs", "p.0 >= min_confidence && opp.enough_games", "p.0 >= 0.5", "plans for a team without evidence"),
     ("draft-core", "crates/draft-core/src/series.rs", "s.draft.apply(id).map_err", "s.draft.apply_checked(db, id).map_err", "a saved draft depends on the role table"),
     ("draft-core", "crates/draft-core/src/search.rs", "self.aborted |= self.nodes > self.limit;", "self.aborted |= false;", "the search has no limit"),
     ("macro-core", "crates/macro-core/src/split.rs", "if top.len() == 1 && bot.len() == 1 &&", "if top.len() + bot.len() == 2 &&", "two splitters in one lane count as 1-3-1"),
