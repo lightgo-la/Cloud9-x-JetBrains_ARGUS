@@ -1,6 +1,10 @@
+import { roughTokens } from "./providers.mjs";
+
 // Estimated USD cost of a response from its usage block. List prices per million tokens
 // (input, output, cache read, 5-minute cache write). Unknown models fall back to Opus 5.5 prices.
-// These are estimates for the coach's budget display; the Console's billing is authoritative.
+// `long`: the request costs more above this many input tokens. Both APIs count reasoning as output.
+// These are estimates for the coach's budget display; the provider's billing is authoritative.
+const LONG_OPENAI = { over: 272_000, in: 2, out: 1.5 };
 export const PRICES = {
   "claude-opus-5-5": { in: 4, out: 20, read: 0.2, write: 5 },
   "claude-sonnet-5-5": { in: 2, out: 10, read: 0.1, write: 2.5 },
@@ -9,20 +13,26 @@ export const PRICES = {
   "claude-opus-5": { in: 5, out: 25, read: 0.5, write: 6.25 },
   "claude-opus-4-8": { in: 5, out: 25, read: 0.5, write: 6.25 },
   "claude-sonnet-5": { in: 2, out: 10, read: 0.2, write: 2.5 },
+  // OpenAI, standard tier.
+  "gpt-6.2-astra": { in: 8, out: 40, read: 0.4, write: 10, long: LONG_OPENAI },
+  "gpt-6.2-sol": { in: 2, out: 10, read: 0.1, write: 2.5, long: LONG_OPENAI },
+  "gpt-6.1-terra": { in: 1, out: 5, read: 0.05, write: 1.25, long: LONG_OPENAI },
+  "gpt-6-luna": { in: 0.1, out: 0.5, read: 0.01, write: 0.125, long: LONG_OPENAI },
+  // Gemini, paid tier (implicit caching has no write price).
+  "gemini-4-carbon": { in: 4, out: 20, read: 0.2, write: 4 },
+  "gemini-4-neon": { in: 3, out: 15, read: 0.15, write: 3 },
+  "gemini-4-hydrogen": { in: 1.5, out: 7.5, read: 0.075, write: 1.5 },
+  "gemini-3.5-flash-lite": { in: 0.3, out: 2.5, read: 0.03, write: 0.3 },
 };
 
 export function costUsd(usage, model) {
   if (!usage) return 0;
-  const p = PRICES[model] ?? PRICES["claude-opus-5-5"];
-  const c = ((usage.input_tokens ?? 0) * p.in + (usage.output_tokens ?? 0) * p.out + (usage.cache_read_input_tokens ?? 0) * p.read + (usage.cache_creation_input_tokens ?? 0) * p.write) / 1e6;
+  // Providers answer with dated names, too (gpt-6.2-sol-2026-11-02).
+  const p = PRICES[model] ?? PRICES[Object.keys(PRICES).filter((k) => model?.startsWith(`${k}-`)).sort((a, b) => b.length - a.length)[0]] ?? PRICES["claude-opus-5-5"];
+  const [fresh, out, read, write] = [usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens, usage.cache_creation_input_tokens].map((n) => n ?? 0);
+  const long = p.long && fresh + read + write > p.long.over ? p.long : { in: 1, out: 1 };
+  const c = ((fresh * p.in + read * p.read + write * p.write) * long.in + out * p.out * long.out) / 1e6;
   return Math.round(c * 1e5) / 1e5;
-}
-
-/** Rough token count, on the high side: ~3 characters per token for ASCII, one per character otherwise (Korean). */
-function roughTokens(text) {
-  let wide = 0;
-  for (const ch of text) if (ch.charCodeAt(0) > 127) wide++;
-  return (text.length - wide) / 3 + wide;
 }
 
 /**

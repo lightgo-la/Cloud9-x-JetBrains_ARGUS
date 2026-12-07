@@ -25,7 +25,7 @@ export function checker() {
 }
 
 /**
- * Starts server/server.mjs. Every ANTHROPIC_* variable of the calling shell is dropped (an IDE agent
+ * Starts server/server.mjs. Every ANTHROPIC_*, OPENAI_*, GEMINI_* and GOOGLE_* variable of the calling shell is dropped (an IDE agent
  * shell can carry a real token, proxy or injected header); `env` adds what the test wants. HOME points
  * at an empty folder and the Settings file at a per-port path under target/, so a key saved on this
  * computer is never read or overwritten.
@@ -34,7 +34,7 @@ export function startServer(port, env = {}) {
   const home = path.join(ROOT, "target/empty-home");
   mkdirSync(home, { recursive: true });
   const clean = { ...process.env };
-  for (const k of Object.keys(clean)) if (k.startsWith("ANTHROPIC_")) delete clean[k];
+  for (const k of Object.keys(clean)) if (/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE)_/.test(k)) delete clean[k];
   const full = { ...clean, PORT: String(port), HOME: home, USERPROFILE: home, ARGUS_LOCAL_CONFIG: path.join(ROOT, `target/e2e-local-${port}.json`), ...env };
   const p = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env: full, stdio: ["ignore", "pipe", "pipe"] });
   return new Promise((resolve, reject) => {

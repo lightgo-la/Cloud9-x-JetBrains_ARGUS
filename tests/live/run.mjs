@@ -1,12 +1,14 @@
-// Live test against the real Claude API: every AI feature through the real ARGUS server, with varied
+// Live test against the real API of Claude, OpenAI or Gemini: every AI feature through the real ARGUS server, with varied
 // situations, automatic quality checks, a hard budget, and optional UI-level runs and grading.
 //
 //   ANTHROPIC_API_KEY=... node tests/live/run.mjs [--runs 3] [--budget 3] [--model claude-opus-5-5]
 //                                                 [--key-file path] [--no-ui] [--judge]
+//   OPENAI_API_KEY=... node tests/live/run.mjs --model gpt-6.2-sol
+//   GEMINI_API_KEY=... node tests/live/run.mjs --model gemini-4-hydrogen
 //
 // * Spends real money. The budget is enforced by the server's own session budget (requests stop with
-//   HTTP 402 when it is reached); the optional judge (Claude Haiku 5.5) is capped separately at 10 %.
-// * The key is read from --key-file or ANTHROPIC_API_KEY, passed only to the local server process,
+//   HTTP 402 when it is reached); the optional judge (Claude Haiku 5.5, Claude models only) is capped separately at 10 %.
+// * The key is read from --key-file or the variable of the model's service, passed only to the local server process,
 //   and scrubbed from everything written to target/live/<timestamp>/.
 // * Situations: three matchups, draft at the start / middle / end, scouting the opponent and us.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -16,6 +18,7 @@ import { ROOT, startServer, launchEdge } from "../web/cdp.mjs";
 import { renderMarkdown } from "../../web/md.js";
 import { PLAN_ENUMS } from "../../server/scenario-prompt.mjs";
 import { costUsd } from "../../server/pricing.mjs";
+import { knownModel, MODELS, PROVIDERS } from "../../server/providers.mjs";
 import { grounding, itemCompliance, probabilityMisuse, lengthCheck, hangulShare, mentionsSynthetic } from "./quality.mjs";
 
 // ------------------------------------------------------------------ options
@@ -28,16 +31,23 @@ const opt = (name, def) => {
 const RUNS = Number(opt("runs", 3));
 const BUDGET = Number(opt("budget", 3));
 const MODEL = opt("model", "claude-opus-5-5");
+if (!knownModel(MODEL)) {
+  console.error(`--model must be one of ${Object.keys(MODELS).join(", ")}`);
+  process.exit(2);
+}
+const PROVIDER = MODELS[MODEL].provider;
+const KEY_ENV = PROVIDERS[PROVIDER].env[0];
 const UI = !argv.includes("--no-ui");
-const JUDGE = argv.includes("--judge") && !argv.includes("--mock");
+const JUDGE = argv.includes("--judge") && !argv.includes("--mock") && PROVIDER === "anthropic";
 const keyFile = opt("key-file", null);
 // --mock: dry run of the whole pipeline against the local mock API (free; checks the harness, not the model).
 const MOCK = argv.includes("--mock");
-const mock = MOCK ? await (await import("../server/mock_anthropic.mjs")).startMock() : null;
-const KEY = MOCK ? "mock-key-0123456789abcdef" : (keyFile ? readFileSync(keyFile, "utf8") : process.env.ANTHROPIC_API_KEY ?? "").trim();
-if (MOCK && argv.includes("--judge")) console.log("--judge is ignored with --mock");
+const mock = !MOCK ? null : PROVIDER === "anthropic" ? await (await import("../server/mock_anthropic.mjs")).startMock() : await (await import("../server/mock_providers.mjs")).startProviders();
+const MOCK_PATH = { anthropic: "", openai: "/v1", gemini: "/v1beta" }[PROVIDER];
+const KEY = MOCK ? "mock-key-0123456789abcdef" : (keyFile ? readFileSync(keyFile, "utf8") : process.env[KEY_ENV] ?? "").trim();
+if (!JUDGE && argv.includes("--judge")) console.log("--judge is ignored: it needs a Claude key and the real API");
 if (!KEY) {
-  console.error("No API key: pass --key-file <path> or set ANTHROPIC_API_KEY.");
+  console.error(`No API key: pass --key-file <path> or set ${KEY_ENV}.`);
   process.exit(2);
 }
 if (!(RUNS >= 1 && RUNS <= 50) || !(BUDGET > 0 && BUDGET <= 200)) {
@@ -54,7 +64,7 @@ const log = (...a) => console.log(...a.map((x) => (typeof x === "string" ? x.rep
 
 // ------------------------------------------------------------------ server + settings
 
-const server = await startServer(PORT, { ANTHROPIC_API_KEY: KEY, ARGUS_LOCAL_CONFIG: path.join(ROOT, "target/live/no-save.json"), ...(mock ? { ANTHROPIC_BASE_URL: `http://127.0.0.1:${mock.port}` } : {}) });
+const server = await startServer(PORT, { [KEY_ENV]: KEY, ARGUS_LOCAL_CONFIG: path.join(ROOT, "target/live/no-save.json"), ...(mock ? { [PROVIDERS[PROVIDER].baseEnv]: `http://127.0.0.1:${mock.port}${MOCK_PATH}` } : {}) });
 const serverLog = [];
 server.stdout.on("data", (d) => serverLog.push(String(d).replaceAll(KEY, "<key>")));
 const post = async (p, body) => (await fetch(B + p, { method: "POST", headers: H, body: JSON.stringify(body) })).json();

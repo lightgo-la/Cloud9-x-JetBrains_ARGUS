@@ -326,13 +326,15 @@
     <div class="dlg-head"><h3 id="set-title" data-i18n="set_title"></h3><button id="set-close" class="ghost" data-i18n="close"></button></div>
     <form id="set-form" class="set-form" autocomplete="off">
       <h4 data-i18n="set_ai"></h4>
+      <label class="block"><span data-i18n="set_provider"></span><select id="set-provider"></select></label>
       <div id="set-source" class="set-source" role="status"></div>
-      <label class="block" for="set-key"><span data-i18n="set_key"></span></label>
+      <label class="block" for="set-key"><span id="set-key-label"></span></label>
       <div class="set-keyrow">
         <input id="set-key" type="password" spellcheck="false" autocomplete="off" aria-describedby="set-key-help">
         <button id="set-show" type="button" class="ghost" data-i18n="set_show"></button>
       </div>
-      <p id="set-key-help" class="small muted" data-i18n="set_key_help"></p>
+      <p id="set-key-help" class="small muted"></p>
+      <p id="set-note" class="note warn small" hidden></p>
       <label class="block"><span data-i18n="set_model"></span><select id="set-model"></select></label>
       <label class="check"><input id="set-remember" type="checkbox"><span data-i18n="set_remember"></span></label>
       <p class="small muted set-indent" data-i18n="set_remember_help"></p>

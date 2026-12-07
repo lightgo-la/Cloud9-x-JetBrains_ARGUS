@@ -2,8 +2,9 @@
 //
 //   cd server && npm install && node server.mjs        -> http://127.0.0.1:8765
 //
-// The Claude API credential is read here by the SDK (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN or an
-// `ant auth login` profile) or entered in the app's Settings dialog; it never goes back to the browser.
+// AI services: Claude, OpenAI and Gemini (providers.mjs). Keys come from the environment (ANTHROPIC_API_KEY, OPENAI_API_KEY,
+// GEMINI_API_KEY; for Claude also ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile) or are entered in the app's
+// Settings dialog; they never go back to the browser, and each goes to its own provider only.
 // A key entered in Settings lives in this process only, unless "remember" is ticked: then it is saved
 // to server/.argus-local.json (git-ignored) on this computer. The server only listens on 127.0.0.1 and
 // only answers same-origin JSON requests, so other websites cannot spend the key.
@@ -19,18 +20,12 @@ import Anthropic, { CredentialsError } from "@anthropic-ai/sdk";
 import { SYSTEM, userTurn, withContextBreakpoint } from "./assist-prompt.mjs";
 import { SCENARIO_SCHEMA, scenarioRequest, validateScenarios } from "./scenario-prompt.mjs";
 import { costUsd, ScenarioStream, UsageMeter } from "./pricing.mjs";
+import { findModel, forClaude, knownModel, knownProvider, MODELS, modelsOf, openStream, ProviderError, PROVIDERS } from "./providers.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(process.env.ARGUS_WEB_ROOT ?? path.join(HERE, "..", "web"));
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT ?? 8765);
-// Models offered in Settings. `fallback`: supports the server-side refusal fallback (Haiku 5.5 does not).
-export const MODELS = {
-  "claude-opus-5-5": { fallback: true },
-  "claude-sonnet-5-5": { fallback: true },
-  "claude-haiku-5-5": { fallback: false },
-};
-const knownModel = (m) => typeof m === "string" && Object.hasOwn(MODELS, m);
 const DEFAULT_MODEL = knownModel(process.env.ARGUS_MODEL) ? process.env.ARGUS_MODEL : "claude-opus-5-5";
 const LOCAL_FILE = path.resolve(process.env.ARGUS_LOCAL_CONFIG ?? path.join(HERE, ".argus-local.json"));
 // Written by `argus import` from licensed data: served to this computer only, never part of web/.
@@ -57,7 +52,7 @@ const MIME = {
 
 // ------------------------------------------------------------------ settings (key + model)
 
-const settings = { apiKey: null, model: DEFAULT_MODEL, remembered: false, budgetUsd: null };
+const settings = { keys: { anthropic: null, openai: null, gemini: null }, model: DEFAULT_MODEL, remembered: false, budgetUsd: null };
 // Estimated spend since this server started (all AI calls), checked against the optional budget.
 const spend = { usd: 0, requests: 0 };
 
@@ -78,7 +73,7 @@ function loadLocal() {
   if (!existsSync(LOCAL_FILE)) return;
   try {
     const j = JSON.parse(readFileSync(LOCAL_FILE, "utf8"));
-    if (typeof j.api_key === "string" && validKey(j.api_key)) settings.apiKey = j.api_key;
+    for (const [id, p] of Object.entries(PROVIDERS)) if (validKey(j[p.localKey])) settings.keys[id] = j[p.localKey];
     if (knownModel(j.model)) settings.model = j.model;
     if (validBudget(j.budget_usd)) settings.budgetUsd = j.budget_usd;
     settings.remembered = true;
@@ -96,12 +91,26 @@ const validBudget = (b) => typeof b === "number" && Number.isFinite(b) && b >= 0
 
 const keyHint = (k) => (k ? `${k.slice(0, 7)}…${k.slice(-4)}` : null);
 
-function credentialSource() {
-  if (settings.apiKey) return "settings";
-  if (process.env.ANTHROPIC_API_KEY) return "ANTHROPIC_API_KEY";
-  if (process.env.ANTHROPIC_AUTH_TOKEN) return "ANTHROPIC_AUTH_TOKEN";
-  if (existsSync(path.join(os.homedir(), ".config", "anthropic"))) return "ant profile";
+const provider = () => MODELS[settings.model].provider;
+
+function credentialSource(id = provider()) {
+  if (settings.keys[id]) return "settings";
+  const env = PROVIDERS[id].env.find((name) => process.env[name]);
+  if (env) return env;
+  if (id === "anthropic" && existsSync(path.join(os.homedir(), ".config", "anthropic"))) return "ant profile";
   return null;
+}
+
+/** The key for OpenAI or Gemini; the Claude SDK finds its own. */
+const keyOf = (id) => settings.keys[id] ?? process.env[PROVIDERS[id].env.find((name) => process.env[name]) ?? ""] ?? null;
+
+/** Why the chosen provider cannot be asked, or null. */
+function unavailable() {
+  const id = provider();
+  if (id === "anthropic" && !client) return `AI client unavailable: ${clientError}`;
+  // Nothing to authenticate with: answer clearly instead of failing mid-stream.
+  if (credentialSource(id) || (id === "anthropic" && process.env.ANTHROPIC_BASE_URL)) return null;
+  return `no ${PROVIDERS[id].name} API credential on the server (enter an API key in Settings, or set ${PROVIDERS[id].env[0]})`;
 }
 
 let client = null;
@@ -109,7 +118,7 @@ let clientError = null;
 function buildClient() {
   try {
     // A key from Settings wins over the environment; otherwise the SDK resolves credentials itself.
-    client = new Anthropic({ maxRetries: 2, ...(settings.apiKey ? { apiKey: settings.apiKey } : {}) });
+    client = new Anthropic({ maxRetries: 2, ...(settings.keys.anthropic ? { apiKey: settings.keys.anthropic } : {}) });
     clientError = null;
   } catch (e) {
     client = null;
@@ -125,7 +134,21 @@ function modelParams() {
   return MODELS[m]?.fallback ? { model: m, betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : { model: m };
 }
 
-const NO_KEY = "no Claude API credential on the server (enter an API key in Settings, or set ANTHROPIC_API_KEY)";
+/** One answer as a stream of Messages events, whoever writes it. `schema`: structured output. */
+function generate({ effort, system, messages, schema = null, cacheTail = false }) {
+  const id = provider();
+  if (id !== "anthropic") return openStream({ key: keyOf(id), model: settings.model, effort, system, messages, schema });
+  return client.beta.messages.stream({
+    ...modelParams(), // a safety-classifier decline is retried server-side on a suitable model
+    max_tokens: 64000,
+    thinking: { type: "adaptive", display: "summarized" }, // summaries are shown while the coach waits
+    output_config: { effort, ...(schema ? { format: { type: "json_schema", schema } } : {}) },
+    ...(cacheTail ? { cache_control: { type: "ephemeral" } } : {}), // conversation tail; system + context carry explicit breakpoints
+    system,
+    messages: forClaude(messages),
+  });
+}
+const isAbort = (e) => e instanceof Anthropic.APIUserAbortError || e?.name === "AbortError";
 
 // ------------------------------------------------------------------ helpers
 
@@ -200,6 +223,7 @@ export function validateAssist(body) {
 }
 
 function errorKind(e) {
+  if (e instanceof ProviderError) return e.kind;
   if (e instanceof CredentialsError) return "auth"; // no credential could be resolved (not an HTTP error)
   if (e instanceof Anthropic.AuthenticationError) return "auth";
   if (e instanceof Anthropic.PermissionDeniedError) return "permission";
@@ -224,9 +248,8 @@ async function assist(req, res) {
   }
   const v = validateAssist(body);
   if (v.error) return sendJson(res, 400, v);
-  if (!client) return sendJson(res, 503, { error: `AI client unavailable: ${clientError}`, kind: "auth" });
-  // Nothing to authenticate with: answer clearly instead of letting the SDK throw mid-stream.
-  if (!credentialSource() && !process.env.ANTHROPIC_BASE_URL) return sendJson(res, 503, { error: NO_KEY, kind: "auth" });
+  const why = unavailable();
+  if (why) return sendJson(res, 503, { error: why, kind: "auth" });
   if (overBudget()) return sendJson(res, 402, budgetError());
 
   res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
@@ -240,15 +263,7 @@ async function assist(req, res) {
   const userContent = userTurn(v);
 
   try {
-    stream = client.beta.messages.stream({
-      ...modelParams(), // a safety-classifier decline is retried server-side on a suitable model
-      max_tokens: 64000,
-      thinking: { type: "adaptive", display: "summarized" }, // summaries are shown while the coach waits
-      output_config: { effort: v.effort },
-      cache_control: { type: "ephemeral" }, // conversation tail; system + context carry explicit breakpoints
-      system: SYSTEM,
-      messages: [...v.history, { role: "user", content: withContextBreakpoint(userContent) }],
-    });
+    stream = generate({ effort: v.effort, system: SYSTEM, messages: [...v.history, { role: "user", content: withContextBreakpoint(userContent) }], cacheTail: true });
     let thinkingAnnounced = false;
     for await (const event of stream) {
       meter.add(event);
@@ -285,7 +300,7 @@ async function assist(req, res) {
       send("done", { stop_reason: final.stop_reason, model: final.model, usage, user_content: userContent, content: final.content });
     }
   } catch (e) {
-    if (!(e instanceof Anthropic.APIUserAbortError)) {
+    if (!isAbort(e)) {
       const kind = errorKind(e);
       if (kind === "internal") console.error("assist failed:", e);
       else console.warn(`assist ${kind}: ${e instanceof Error ? e.message : e}`);
@@ -324,8 +339,8 @@ async function scenarios(req, res) {
   }
   const v = validateScenarioBody(body);
   if (v.error) return sendJson(res, 400, { error: v.error });
-  if (!client) return sendJson(res, 503, { error: `AI client unavailable: ${clientError}`, kind: "auth" });
-  if (!credentialSource() && !process.env.ANTHROPIC_BASE_URL) return sendJson(res, 503, { error: NO_KEY, kind: "auth" });
+  const why = unavailable();
+  if (why) return sendJson(res, 503, { error: why, kind: "auth" });
   if (overBudget()) return sendJson(res, 402, budgetError());
 
   res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
@@ -338,14 +353,7 @@ async function scenarios(req, res) {
   const meter = new UsageMeter(settings.model);
   try {
     const { system, messages } = scenarioRequest(v);
-    stream = client.beta.messages.stream({
-      ...modelParams(),
-      max_tokens: 64000,
-      thinking: { type: "adaptive", display: "summarized" },
-      output_config: { effort: v.effort, format: { type: "json_schema", schema: SCENARIO_SCHEMA } },
-      system,
-      messages,
-    });
+    stream = generate({ effort: v.effort, system, messages, schema: SCENARIO_SCHEMA });
     let chars = 0;
     let lastSent = 0;
     let index = 0;
@@ -410,7 +418,7 @@ async function scenarios(req, res) {
     if (checked.error) send("error", { kind: "invalid_output", message: checked.error });
     else send("done", { scenarios: checked.scenarios, model: final.model, usage });
   } catch (e) {
-    if (!(e instanceof Anthropic.APIUserAbortError)) {
+    if (!isAbort(e)) {
       const kind = errorKind(e);
       if (kind === "internal") console.error("scenarios failed:", e);
       else console.warn(`scenarios ${kind}: ${e instanceof Error ? e.message : e}`);
@@ -425,19 +433,24 @@ async function scenarios(req, res) {
 
 // ------------------------------------------------------------------ settings endpoints
 
+const hostOf = (url) => (url ? URL.parse(url)?.host ?? url : null);
+
 function settingsView() {
   return {
+    provider: provider(),
     model: settings.model,
-    models: Object.keys(MODELS),
+    models: modelsOf(provider()),
     credentials: credentialSource(),
-    key_hint: keyHint(settings.apiKey),
-    env_key: !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN),
+    key_hint: keyHint(settings.keys[provider()]),
+    providers: Object.entries(PROVIDERS).map(([id, p]) => ({
+      id, name: p.name, models: modelsOf(id), credentials: credentialSource(id), key_hint: keyHint(settings.keys[id]),
+      base_url: hostOf(process.env[p.baseEnv]), base_env: p.baseEnv,
+    })),
     remembered: settings.remembered,
     budget_usd: settings.budgetUsd,
     spend_usd: spend.usd,
     spend_requests: spend.requests,
-    base_url: process.env.ANTHROPIC_BASE_URL ? new URL(process.env.ANTHROPIC_BASE_URL).host : null,
-    error: clientError,
+    error: provider() === "anthropic" ? clientError : null,
   };
 }
 
@@ -445,6 +458,10 @@ export function validateSettings(body) {
   const fail = (m) => ({ error: m });
   if (!body || typeof body !== "object" || Array.isArray(body)) return fail("body must be a JSON object");
   const out = {};
+  if ("provider" in body) {
+    if (!knownProvider(body.provider)) return fail(`provider must be one of ${Object.keys(PROVIDERS).join(", ")}`);
+    out.provider = body.provider;
+  }
   if ("api_key" in body) {
     if (body.api_key === null) out.apiKey = null;
     else if (typeof body.api_key === "string" && validKey(body.api_key.trim())) out.apiKey = body.api_key.trim();
@@ -453,6 +470,8 @@ export function validateSettings(body) {
   if ("model" in body) {
     if (!knownModel(body.model)) return fail(`model must be one of ${Object.keys(MODELS).join(", ")}`);
     out.model = body.model;
+    // A key must never reach another provider than its own.
+    if (out.provider && out.provider !== MODELS[body.model].provider) return fail(`${body.model} is not a model of ${out.provider}`);
   }
   if ("remember" in body) {
     if (typeof body.remember !== "boolean") return fail("remember must be true or false");
@@ -471,7 +490,7 @@ export function validateSettings(body) {
 
 async function persist() {
   if (settings.remembered) {
-    await writeFile(LOCAL_FILE, JSON.stringify({ api_key: settings.apiKey, model: settings.model, budget_usd: settings.budgetUsd }, null, 2), { mode: 0o600 });
+    await writeFile(LOCAL_FILE, JSON.stringify({ api_key: settings.keys.anthropic, ...(settings.keys.openai ? { openai_api_key: settings.keys.openai } : {}), ...(settings.keys.gemini ? { gemini_api_key: settings.keys.gemini } : {}), model: settings.model, budget_usd: settings.budgetUsd }, null, 2), { mode: 0o600 });
   } else {
     await rm(LOCAL_FILE, { force: true });
   }
@@ -488,8 +507,9 @@ async function updateSettings(req, res) {
   }
   const v = validateSettings(body);
   if (v.error) return sendJson(res, 400, { error: v.error });
-  if ("apiKey" in v) settings.apiKey = v.apiKey;
   if ("model" in v) settings.model = v.model;
+  // The key belongs to the named provider, otherwise to that of the (new) model.
+  if ("apiKey" in v) settings.keys[v.provider ?? provider()] = v.apiKey;
   if ("remember" in v) settings.remembered = v.remember;
   if ("budgetUsd" in v) settings.budgetUsd = v.budgetUsd;
   if (v.resetSpend) Object.assign(spend, { usd: 0, requests: 0 });
@@ -521,21 +541,23 @@ async function testSettings(req, res) {
   } catch {
     deep = false;
   }
-  if (!client) return sendJson(res, 200, { ok: false, kind: "auth", message: clientError });
-  if (!credentialSource() && !process.env.ANTHROPIC_BASE_URL) return sendJson(res, 200, { ok: false, kind: "auth", message: NO_KEY });
+  const why = unavailable();
+  if (why) return sendJson(res, 200, { ok: false, kind: "auth", message: why });
+  const claude = provider() === "anthropic";
   try {
-    const m = await client.models.retrieve(settings.model);
+    const m = claude ? await client.models.retrieve(settings.model) : await findModel(settings.model, keyOf(provider()));
     const out = { ok: true, model: m.id, display_name: m.display_name ?? m.id };
     if (!deep) return sendJson(res, 200, out);
     if (overBudget()) return sendJson(res, 200, { ok: false, ...budgetError(), message: budgetError().error });
     const t0 = Date.now();
-    const r = await client.messages.create({
-      model: settings.model,
-      max_tokens: 2048,
-      thinking: { type: "adaptive" },
-      output_config: { effort: "low", format: { type: "json_schema", schema: PROBE_SCHEMA } },
-      messages: [{ role: "user", content: "Connection test: answer with ok = true." }],
-    });
+    const messages = [{ role: "user", content: "Connection test: answer with ok = true." }];
+    let r;
+    if (claude) r = await client.messages.create({ model: settings.model, max_tokens: 2048, thinking: { type: "adaptive" }, output_config: { effort: "low", format: { type: "json_schema", schema: PROBE_SCHEMA } }, messages });
+    else {
+      const s = generate({ effort: "low", system: "Answer connection tests.", messages, schema: PROBE_SCHEMA });
+      for await (const _ of s); // the same path as a real answer
+      r = await s.finalMessage();
+    }
     const usage = r.usage ?? {};
     const cost = record(usage, r.model);
     const text = r.content.filter((b) => b.type === "text").map((b) => b.text).join("");
@@ -551,7 +573,7 @@ async function testSettings(req, res) {
     const kind = errorKind(e);
     const msg = e instanceof Error ? e.message : String(e);
     // A 400 that names the output format means structured outputs are not available on this account.
-    return sendJson(res, 200, { ok: false, kind: kind === "bad_request" && /output_config|format|json_schema|structured/i.test(msg) ? "structured" : kind, status: e?.status ?? null, message: msg, deep });
+    return sendJson(res, 200, { ok: false, kind: kind === "bad_request" && /output_config|format|schema|structured/i.test(msg) ? "structured" : kind, status: e?.status ?? null, message: msg, deep });
   }
 }
 
@@ -621,7 +643,7 @@ export const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, "http://x");
     if (url.pathname === "/api/assist/status") {
       if (!sameOrigin(req)) return sendJson(res, 403, { error: "cross-origin requests are not allowed" });
-      return sendJson(res, 200, { available: !!client, model: settings.model, credentials: credentialSource(), error: clientError });
+      return sendJson(res, 200, { available: provider() !== "anthropic" || !!client, provider: PROVIDERS[provider()].name, model: settings.model, credentials: credentialSource(), error: provider() === "anthropic" ? clientError : null });
     }
     if (url.pathname === "/api/settings") {
       if (req.method === "GET") {
@@ -663,7 +685,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const cred = credentialSource();
     console.log(`ARGUS on http://${HOST}:${PORT}  (model ${settings.model}; credentials: ${cred ?? "none found — enter an API key in Settings (⚙)"})`);
     // The SDK honours these from the environment; say so, so a proxy or injected header is never a surprise.
-    if (process.env.ANTHROPIC_BASE_URL) console.log(`  note: ANTHROPIC_BASE_URL is set — requests go to ${new URL(process.env.ANTHROPIC_BASE_URL).host}`);
+    for (const p of Object.values(PROVIDERS)) if (process.env[p.baseEnv]) console.log(`  note: ${p.baseEnv} is set — ${p.name} requests go to ${hostOf(process.env[p.baseEnv])}`);
     if (process.env.ANTHROPIC_CUSTOM_HEADERS) console.log("  note: ANTHROPIC_CUSTOM_HEADERS is set — extra headers are added to every API request");
   });
 }
