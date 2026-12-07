@@ -2,7 +2,7 @@
 import { $, A, matchup, ROLES, S, segValue, setSeg, showError, startEngine, updatePerf } from "./core.js";
 import { initDraftMeta, labelDraftMeta, loadFiles, loadLibraryGames, loadSamples, loadStored, onMatchupChange, renderDataMenu, resetToSamples } from "./data.js";
 import { initMap, map, onMapHover, renderMacro } from "./scout.js";
-import { act, applyTeams, mayDiscard, newSeries, renderDraft, renderPool, restoreSeries, setDraft } from "./draft.js";
+import { act, applyTeams, mayDiscard, newSeries, renderDraft, renderPool, restoreDiscarded, restoreSeries, setDraft } from "./draft.js";
 import { assistContext, buildReport } from "./context.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import { initBackground, relabelBackground, runHashHooks } from "./bg-ui.js";
@@ -24,6 +24,7 @@ function renderStepChrome() {
     const on = b.dataset.tab === currentTab;
     b.classList.toggle("on", on);
     b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
     b.classList.toggle("done", STEPS.indexOf(b.dataset.tab) < STEPS.indexOf(currentTab));
   });
 }
@@ -59,6 +60,13 @@ function relabel() {
 
 function wire() {
   document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
+  document.querySelector(".tabs").onkeydown = (e) => {
+    const i = STEPS.indexOf(currentTab), to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: STEPS.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    switchTab(STEPS[(to + STEPS.length) % STEPS.length]);
+    $(`step-${currentTab}`).focus();
+  };
   $("lang").onclick = () => { setLang(getLang() === "en" ? "ko" : "en"); relabel(); };
   for (const id of ["m-who", "m-layer"]) {
     $(id).onclick = (e) => {
@@ -99,6 +107,7 @@ function wire() {
   map.c.onmousemove = onMapHover;
   map.c.onmouseleave = () => ($("tooltip").hidden = true);
   $("d-new").onclick = () => mayDiscard("new_confirm") && newSeries();
+  $("d-restore").onclick = restoreDiscarded;
   $("d-link").onchange = applyTeams;
   for (const id of ["d-depth", "d-beam", "d-width"]) $(id).onchange = () => setDraft(A.draft_state());
   $("d-pool").onclick = (e) => { const b = e.target.closest(".champ"); if (b && !b.classList.contains("off")) act(() => A.draft_apply(Number(b.dataset.id))); };
@@ -130,7 +139,9 @@ async function boot() {
     initScenarios({ A, getMatchup: matchup, switchTab, showError });
     initReport({ build: buildReport, showError });
     relabel();
-    if (!(await loadStored())) await loadSamples();
+    // On the first visit the app does not wait for all samples. Later the chosen teams may need any of them.
+    let loadRest = null;
+    if (!(await loadStored())) loadRest = await loadSamples({ quick: localStorage.getItem("argus.them") === null });
     await initDraftMeta();
     initLibrary({ onLoad: loadLibraryGames, showError }); // not awaited: the app works without it
     const hash = new URLSearchParams(location.hash.slice(1));
@@ -144,7 +155,9 @@ async function boot() {
     if (hash.has("ko")) { setLang("ko"); relabel(); }
     await runHashHooks(hash);
     window.__argus = { A, S, assist: assistDebug, assistContext, scenarios: scenarioDebug, settings: settingsDebug, report: reportDebug, switchTab, setAssistOpen }; // for automated checks
-    document.body.dataset.ready = "1";
+    document.body.dataset.usable = "1";
+    await loadRest?.();
+    document.body.dataset.ready = "1"; // everything has arrived (for automated checks)
   } catch (e) {
     showError(e);
     console.error(e);

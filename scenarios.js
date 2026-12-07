@@ -74,6 +74,7 @@ function texts(s) {
     const vars = { lane: laneLabel(e.lane), pct: pct(e.value), v: Number(e.value).toFixed(2), t: mmss(e.value) };
     return t(`ev_${e.code}`, vars);
   });
+  if (s.confidence != null) evidence.push(t("ev_confidence", { pct: s.confidence >= 0.95 ? "95%+" : pct(s.confidence) }));
   return { title: t(`tpl_${s.template}_title`), summary: t(`tpl_${s.template}_summary`, { lane, share: pct(e0.value) }), evidence };
 }
 
@@ -136,9 +137,11 @@ function paintStatus() {
 
 function generateFromData() {
   const r = JSON.parse(A.scenario_suggest());
-  add(r.scenarios.map((s) => ({ source: "data", template: s.template, plan: s.plan, evidence: s.evidence })));
-  const n = r.scenarios.length;
-  setStatus(() => `✓ ${esc(t("sc_added", { n }))}`, "ok");
+  add(r.scenarios.map((s) => ({ source: "data", template: s.template, plan: s.plan, evidence: s.evidence, confidence: s.confidence })));
+  const n = r.scenarios.length, o = r.inputs.opponent, games = r.inputs.opponent_games;
+  // General plans must not look like an answer to this opponent.
+  const general = !r.inputs.opponent_team ? "" : !o.enough_games ? "sc_few_games" : o.traits && !r.scenarios.some((s) => s.confidence != null) ? "sc_no_trait" : "";
+  setStatus(() => `✓ ${esc(t("sc_added", { n }))}${general ? ` ${esc(t(general, { n: games }))}` : ""}`, "ok");
 }
 
 /** A scenario streamed by the server: shown at once, in order, at the top of the library. */
@@ -575,7 +578,7 @@ export function scenariosReport() {
   const them = getMatchup().them;
   const plans = lib.filter((s) => s.matchup?.them === them).map((s) => ({ ...texts(s), plan: Object.keys(PLAN_FIELDS).map((f) => [t(`f_${f}`), valueLabel(f, s.plan[f])]), phases: s.phases, win_conditions: s.win_conditions, risks: s.risks, opponent_response: s.opponent_response }));
   if (!simOut || simOut.inputs?.opponent_team !== them) return { plans, sim: null };
-  const rows = series().map((s) => [s.name, `${pct(s.r.win_rate, 1)} (${pct(s.r.win_ci95[0], 1)}–${pct(s.r.win_ci95[1], 1)})`, s.baseline ? "—" : pp(s.delta), goldFmt(s.r.gold[2].p50), `${s.r.dragons_us.toFixed(1)} : ${s.r.dragons_them.toFixed(1)}`, `${s.r.barons_us.toFixed(2)} : ${s.r.barons_them.toFixed(2)}`]);
+  const rows = series().map((s) => [s.name, `${pct(s.r.win_rate, 1)} (${pct(s.r.win_ci95[0], 1)}–${pct(s.r.win_ci95[1], 1)})`, s.baseline ? "—" : Math.abs(s.delta) < NOTICEABLE ? t("sim_same", { d: pp(s.delta) }) : pp(s.delta), goldFmt(s.r.gold[2].p50), `${s.r.dragons_us.toFixed(1)} : ${s.r.dragons_them.toFixed(1)}`, `${s.r.barons_us.toFixed(2)} : ${s.r.barons_them.toFixed(2)}`]);
   return { plans, sim: { head: ["", t("sim_win_est"), t("sim_vs_base"), t("sim_m_gold15"), t("sim_m_dragons"), t("sim_m_baron")], rows, meta: t("sim_meta", { runs: simOut.runs, seed: simOut.seed, ms: simOut.ms.toFixed(0) }) } };
 }
 

@@ -1,15 +1,42 @@
 // Step 2, Draft: the Fearless series, champion pool, recommendations and both compositions.
 import { $, A, adjText, champs, clearError, esc, fmt, matchup, pct, S, showError, stackBar } from "./core.js";
 import { t } from "./i18n.js";
-import { saveSeries, storedSeries } from "./store.js";
+import { discardedSeries, keepDiscarded, saveSeries, storedSeries } from "./store.js";
 
 export function applyTeams() {
   const m = matchup();
   setDraft(A.set_teams(m.us, m.them, $("d-link").checked));
 }
 
-/** Asks before work is thrown away that cannot be undone. */
-export const mayDiscard = (question) => !(S.draft?.step > 0 || (question === "new_confirm" && S.draft?.games.length)) || confirm(t(question));
+const inProgress = () => S.draft?.step > 0 || S.draft?.games.length > 0;
+
+/** Asks before work is thrown away, and keeps it for `restoreDiscarded`. */
+export function mayDiscard(question) {
+  if (!(S.draft?.step > 0 || (question === "new_confirm" && inProgress()))) return true;
+  if (!confirm(t(question))) return false;
+  keepDiscarded(A.series_save());
+  return true;
+}
+
+/** Brings back the draft that was thrown away last; the current one takes its place. */
+export function restoreDiscarded() {
+  clearError();
+  const back = discardedSeries(), now = inProgress() ? A.series_save() : null;
+  if (!back) return;
+  try {
+    showSeries(A.series_restore(back));
+    keepDiscarded(now);
+    renderDraft();
+  } catch (e) { showError(e); }
+}
+
+function showSeries(json) {
+  const d = JSON.parse(json);
+  $("d-mode").value = d.mode;
+  $("d-bo").value = String(d.best_of);
+  $("d-side").value = d.us_side;
+  applyTeams();
+}
 
 export function newSeries() {
   try {
@@ -41,12 +68,9 @@ export function restoreSeries() {
   const saved = storedSeries();
   if (!saved) return false;
   try {
-    const d = JSON.parse(A.series_restore(saved.series));
-    $("d-mode").value = d.mode;
-    $("d-bo").value = String(d.best_of);
-    $("d-side").value = d.us_side;
+    const json = A.series_restore(saved.series);
     $("d-link").checked = saved.link !== false;
-    applyTeams();
+    showSeries(json);
     return true;
   } catch (e) {
     console.warn("stored draft skipped:", e);
@@ -69,6 +93,7 @@ function sideName(side) {
 }
 
 export function renderDraft() {
+  $("d-restore").hidden = !discardedSeries();
   const d = S.draft;
   // Turn line.
   if (d.current) {
