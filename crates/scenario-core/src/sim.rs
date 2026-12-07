@@ -5,6 +5,10 @@
 //! flips whose odds come from both compositions (per role), our plan and the opponent's scouted
 //! tendencies (sampled per game). Every random draw sits in a fixed slot, so two plans run on the
 //! same seed face the same luck (common random numbers) and their difference is mostly the plan.
+//!
+//! What a plan does *not* decide — lane play, fights, mistakes — is most of a game. Its size, the snowball, the odds of
+//! objectives given a gold lead, the side bonus and the value of gold for winning are fitted to 1,697 professional games
+//! (GRID hackathon data, 2025-2026), so that plans are not made to look more decisive than they are.
 
 use crate::plan::*;
 use serde::{Deserialize, Serialize};
@@ -24,6 +28,9 @@ const SUP: usize = 4;
 /// Minutes at which the gold difference is reported.
 pub const MARKS: [f32; 7] = [5.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0];
 pub const PHASES: [&str; 5] = ["level1", "ganks", "lane_swap", "objectives", "late_game"];
+
+/// A typical first gank, seconds: about two minutes after the camps spawn (season 2026).
+pub const DEFAULT_GANK_S: f32 = 175.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Comp {
@@ -88,7 +95,7 @@ impl Default for Opponent {
             topside_rate: 0.5,
             invade_rate: 0.2,
             gank_share: [0.25, 0.25, 0.25],
-            mean_first_gank_s: 210.0,
+            mean_first_gank_s: DEFAULT_GANK_S,
             dragon_wards_per_window: 4.0,
             lane_swap_rate: 0.1,
             formation: [0.33, 0.33, 0.34],
@@ -106,6 +113,9 @@ pub struct SimInput {
     pub plan: Plan,
     pub runs: u32,
     pub seed: u64,
+    /// Our side of the map, if the draft says; objectives are not equally easy for both.
+    #[serde(default)]
+    pub blue: Option<bool>,
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq)]
@@ -163,7 +173,33 @@ const S_OUR_GANK: usize = 10;
 const S_PUNISH: usize = 11;
 const S_OBJ: usize = 12; // 12..18 early objectives
 const S_LATE: usize = 20; // 20..32 late events
+const S_DRIFT: usize = 33; // 33..40, one per mark
 const S_END: usize = 40;
+
+/// Gold swing per five minutes that no plan explains (standard deviation), and the part of the lead that is added to it.
+/// Chosen so that an even match spreads, and is turned around, like real games (`even_games_spread_like_real_ones`);
+/// the modelled objectives and fights bring their own share of both.
+const DRIFT_SD: [f32; 7] = [400.0, 650.0, 1400.0, 2000.0, 2400.0, 3000.0, 3000.0];
+const SNOWBALL: [f32; 7] = [0.00, 0.30, 0.25, 0.15, -0.05, 0.00, 0.00];
+/// Gold lead that multiplies the odds of taking the next objective by e.
+const OBJECTIVE_GOLD: f32 = 2_300.0;
+const BARON_GOLD: f32 = 2_600.0;
+/// ... and of winning the game, at the end of the modelled 35 minutes.
+const WIN_GOLD: f32 = 2400.0;
+/// Red side reaches the dragon more easily, blue side the pit of grubs, Herald and Baron (log-odds before 25:00).
+const SIDE_DRAGON: f32 = 0.35;
+const SIDE_TOPSIDE: f32 = 0.5;
+/// Nobody comes back from this late lead in practice.
+const DECIDED_GOLD: f32 = 9_000.0;
+
+/// Standard normal from a uniform draw, good enough for a swing in gold.
+fn normal(u: f32) -> f32 {
+    let u = u.clamp(0.004, 0.996);
+    // Logistic quantile scaled to unit variance, slightly compressed: within 0.06 of the normal quantile.
+    let l = (u / (1.0 - u)).ln();
+    (l / 1.702).clamp(-2.7, 2.7) * (1.0 + 0.035 * (1.0 - (l / 1.702).abs()))
+}
+
 
 fn slots(seed: u64, game: u64) -> [f32; SLOTS] {
     let mut x = seed ^ game.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA076_1D64_78BD_642F;
@@ -224,7 +260,7 @@ fn sample_opponent(o: &Opponent, u: &[f32; SLOTS]) -> OppPlan {
             _ => LateFormation::Grouped,
         }
     };
-    let mean = if o.mean_first_gank_s > 0.0 { o.mean_first_gank_s.clamp(150.0, 420.0) } else { 210.0 };
+    let mean = if o.mean_first_gank_s > 0.0 { o.mean_first_gank_s.clamp(DEFAULT_GANK_S - 60.0, DEFAULT_GANK_S + 210.0) } else { DEFAULT_GANK_S };
     OppPlan {
         start: if u[S_START] < o.topside_rate { JungleStart::Topside } else { JungleStart::Botside },
         invade: u[S_INVADE] < o.invade_rate,
@@ -329,9 +365,9 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
 
     // 2) First ganks ------------------------------------------------------------
     let our_gank_s = match p.gank_timing {
-        Timing::Early => 170.0,
-        Timing::Standard => 200.0,
-        Timing::Late => 245.0,
+        Timing::Early => DEFAULT_GANK_S - 40.0,
+        Timing::Standard => DEFAULT_GANK_S - 10.0,
+        Timing::Late => DEFAULT_GANK_S + 35.0,
     };
     let mut g2 = 0.0;
     let counter = p.jungle_focus == JungleFocus::CounterGank;
@@ -395,7 +431,20 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
     };
     gold += ls;
     out.contrib[2] = ls;
-    at[0] = Some(gold);
+    // Closes every reporting mark up to `min`: the game goes on between the modelled events.
+    let mut mark = 0;
+    let mut pass = |min: f32, gold: &mut f32, at: &mut [Option<f32>; 7]| {
+        while mark < MARKS.len() && MARKS[mark] <= min {
+            *gold += SNOWBALL[mark] * *gold + DRIFT_SD[mark] * normal(u[S_DRIFT + mark]);
+            at[mark] = Some(*gold);
+            mark += 1;
+        }
+    };
+    // Log-odds our side adds to an objective.
+    let side = |topside: bool| {
+        let size = if topside { SIDE_TOPSIDE } else { SIDE_DRAGON };
+        inp.blue.map_or(0.0, |blue| if blue == topside { size } else { -size })
+    };
 
     // 4) Early objectives ------------------------------------------------------
     let ward_cost = match p.vision {
@@ -408,18 +457,13 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         (ObjectiveFocus::Dragon, true) | (ObjectiveFocus::TopSide, false) => -0.15,
         _ => 0.0,
     };
-    let early_objs: [(f32, bool, f32); 5] = [(5.0, false, 250.0), (6.0, true, 300.0), (10.5, false, 250.0), (14.0, true, 450.0), (16.0, false, 250.0)];
+    let early_objs: [(f32, bool, f32); 5] = [(6.0, false, 250.0), (8.5, true, 300.0), (11.5, false, 250.0), (15.5, true, 450.0), (17.0, false, 250.0)];
     let mut obj_gold = 0.0;
     for (k, &(min, topside, value)) in early_objs.iter().enumerate() {
-        if min > 10.0 {
-            at[1].get_or_insert(gold);
-        }
-        if min > 15.0 {
-            at[2].get_or_insert(gold);
-        }
+        pass(min, &mut gold, &mut at);
         let ours = focus_bonus(p.objective_focus, topside);
         let theirs = focus_bonus(o.focus, topside);
-        let x = gold / 1200.0 + 0.45 * (us.fight() - th.fight()) + tempo_term(min, us, th, p.tempo) + 0.10 * (our_wards - o.wards) + ours - theirs;
+        let x = gold / OBJECTIVE_GOLD + 0.45 * (us.fight() - th.fight()) + tempo_term(min, us, th, p.tempo) + 0.10 * (our_wards - o.wards) + ours - theirs + side(topside);
         let win = u[S_OBJ + k] < sig(x);
         let mut d = if win { value } else { -value };
         if !win && ours < 0.0 {
@@ -438,9 +482,6 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         obj_gold += d;
     }
     out.contrib[3] = obj_gold;
-    at[1].get_or_insert(gold);
-    at[2].get_or_insert(gold);
-    at[3] = Some(gold);
 
     // 5) Late game ------------------------------------------------------------
     enum Ev {
@@ -452,6 +493,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
     let mut late_gold = 0.0;
     let mut ended = false;
     for (k, (min, ev)) in late.iter().enumerate() {
+        pass(*min, &mut gold, &mut at);
         let soul = match out.soul {
             Some(true) => 0.5,
             Some(false) => -0.5,
@@ -461,7 +503,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         let r = u[S_LATE + k];
         let d = match ev {
             Ev::Dragon => {
-                let x = gold / 1200.0 + 0.45 * (us.fight() - th.fight()) + tempo + 0.1 * (our_wards - o.wards) + focus_bonus(p.objective_focus, false) - focus_bonus(o.focus, false);
+                let x = gold / OBJECTIVE_GOLD + 0.45 * (us.fight() - th.fight()) + tempo + 0.1 * (our_wards - o.wards) + focus_bonus(p.objective_focus, false) - focus_bonus(o.focus, false) + side(false);
                 let win = r < sig(x);
                 out.dragons[if win { 0 } else { 1 }] += 1;
                 let mut d = if win { 250.0 } else { -250.0 };
@@ -475,29 +517,27 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
                 d
             }
             Ev::Baron => {
-                let x = gold / 1200.0 + 0.5 * (us.fight() - th.fight()) + tempo + 0.1 * (our_wards - o.wards) + focus_bonus(p.objective_focus, true) + soul;
+                let x = gold / BARON_GOLD + 0.5 * (us.fight() - th.fight()) + tempo + 0.1 * (our_wards - o.wards) + focus_bonus(p.objective_focus, true) + soul;
                 let win = r < sig(x);
                 out.barons[if win { 0 } else { 1 }] += 1;
                 if win { 1200.0 } else { -1200.0 }
             }
             Ev::Segment => {
-                let x = 0.5 * (power(p.late_formation, us, th, o.formation) - power(o.formation, th, us, p.late_formation)) + gold / 2000.0 + tempo + soul;
+                let x = 0.5 * (power(p.late_formation, us, th, o.formation) - power(o.formation, th, us, p.late_formation)) + gold / BARON_GOLD + tempo + soul;
                 if r < sig(x) { 700.0 } else { -700.0 }
             }
         };
         gold += d;
         late_gold += d;
-        // Each formation segment closes a reporting mark: 25, 30 and 35 minutes.
-        if matches!(ev, Ev::Segment) {
-            let mark = if *min < 25.0 { 4 } else if *min < 30.0 { 5 } else { 6 };
-            at[mark] = Some(gold);
-        }
-        if gold.abs() > 7000.0 {
+        if *min >= 25.0 && gold.abs() > DECIDED_GOLD {
             ended = true;
             break;
         }
     }
     out.contrib[4] = late_gold;
+    if !ended {
+        pass(35.0, &mut gold, &mut at);
+    }
     // A game that ended early keeps its final gold difference for the remaining marks.
     out.gold_at = std::array::from_fn(|i| at[i].unwrap_or(gold));
     out.early_end = ended;
@@ -506,7 +546,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         Some(false) => -0.25,
         None => 0.0,
     };
-    out.win = if ended { gold > 0.0 } else { u[S_END] < sig(gold / 2200.0 + soul) };
+    out.win = if ended { gold > 0.0 } else { u[S_END] < sig(gold / WIN_GOLD + soul) };
     out
 }
 
@@ -644,7 +684,7 @@ mod tests {
         Comp { roles: [[v; 7]; 5], known: [true; 5] }
     }
     fn input(plan: Plan) -> SimInput {
-        SimInput { us: Comp::neutral(), them: Comp::neutral(), opponent: Opponent::default(), plan, runs: 4000, seed: 7 }
+        SimInput { us: Comp::neutral(), them: Comp::neutral(), opponent: Opponent::default(), plan, runs: 4000, seed: 7, blue: None }
     }
 
     #[test]
@@ -667,6 +707,36 @@ mod tests {
     fn neutral_matchup_is_close_to_even() {
         let r = simulate(&input(Plan::default()));
         assert!((0.4..=0.6).contains(&r.win_rate), "{}", r.win_rate);
+    }
+
+    /// An even match has to look like the professional games it was fitted to.
+    #[test]
+    fn even_games_spread_like_real_ones() {
+        let inp = SimInput { us: Comp::neutral(), them: Comp::neutral(), opponent: Opponent::default(), plan: Plan::default(), runs: 0, seed: 5, blue: None };
+        let games: Vec<GameOut> = (0..20_000).map(|g| sim_game(&inp, &slots(inp.seed, g))).collect();
+        let mut report: Vec<(String, bool)> = Vec::new();
+        // Standard deviation of the gold difference (10th to 90th percentile / 2.56) at 5, 10, 15, 20 and 25 minutes.
+        for (k, real) in [461.0, 1_067.0, 2_080.0, 3_500.0, 5_388.0f32].into_iter().enumerate() {
+            let mut v: Vec<f32> = games.iter().map(|g| g.gold_at[k]).collect();
+            v.sort_by(|a, b| a.total_cmp(b));
+            let sd = (pct(&v, 0.9) - pct(&v, 0.1)) / 2.56;
+            report.push((format!("{} min: gold sd {sd:.0} vs {real:.0}", MARKS[k]), (sd / real - 1.0).abs() < 0.1));
+        }
+        // The team in front at 10, 15, 20 and 25 minutes wins this often.
+        for (k, real) in [(1, 0.66), (2, 0.69), (3, 0.77), (4, 0.81f32)] {
+            let wins = games.iter().filter(|g| (g.gold_at[k] > 0.0) == g.win).count() as f32 / games.len() as f32;
+            report.push((format!("{} min: the leader wins {wins:.2} vs {real:.2}", MARKS[k]), (wins - real).abs() < 0.05));
+        }
+        assert!(report.iter().all(|r| r.1), "{report:#?}");
+    }
+
+    #[test]
+    fn red_gets_dragons_and_blue_the_upper_pit() {
+        let r = |blue| simulate(&SimInput { blue, ..input(Plan::default()) });
+        let (b, n, r) = (r(Some(true)), r(None), r(Some(false)));
+        assert!(b.first_dragon_us < n.first_dragon_us - 0.04 && r.first_dragon_us > n.first_dragon_us + 0.04);
+        assert!(b.topside_objectives_us > r.topside_objectives_us + 0.2);
+        assert!((b.win_rate - r.win_rate).abs() < 0.06, "{} {}", b.win_rate, r.win_rate);
     }
 
     #[test]
@@ -732,7 +802,7 @@ mod tests {
         }
         let low_clear = Comp { roles: [[2.5, 2.5, 2.5, 2.5, 1.5, 2.5, 2.5]; 5], known: [true; 5] };
         let opp = Opponent { formation: [0.0, 0.0, 1.0], ..Opponent::default() };
-        let run = |us: &Comp, f| simulate(&SimInput { us: us.clone(), them: low_clear.clone(), opponent: opp, plan: Plan { late_formation: f, ..Plan::default() }, runs: 4000, seed: 3 }).contributions[4];
+        let run = |us: &Comp, f| simulate(&SimInput { us: us.clone(), them: low_clear.clone(), opponent: opp, plan: Plan { late_formation: f, ..Plan::default() }, runs: 4000, seed: 3, blue: None }).contributions[4];
         assert!(run(&splitters, LateFormation::OneThreeOne) > run(&splitters, LateFormation::Grouped), "split comp should split");
         assert!(run(&fighters, LateFormation::Grouped) > run(&fighters, LateFormation::OneThreeOne), "teamfight comp should group");
     }

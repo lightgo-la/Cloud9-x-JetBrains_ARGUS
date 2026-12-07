@@ -15,6 +15,7 @@ macro-core = { path = "crates/macro-core" }
 draft-core = { path = "crates/draft-core" }
 argus-sim = { path = "crates/argus-sim" }
 scenario-core = { path = "crates/scenario-core" }
+argus-grid = { path = "crates/argus-grid" }
 
 [profile.release]
 opt-level = 3

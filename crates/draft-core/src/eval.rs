@@ -125,7 +125,12 @@ pub struct TeamContext {
     pub weights: Weights,
     /// Per-champion comfort 0..1 (e.g. from the team's match history). May be empty.
     pub comfort: Vec<f32>,
+    /// Per-champion presence in professional drafts 0..1 (see `meta`). Empty: draft by composition alone.
+    pub meta: Vec<f32>,
 }
+
+/// Points per pick for a champion that is in every professional draft. Chosen on 2025 drafts, checked on 2026 (`argus-qa grid`).
+pub const META_POINTS: f32 = 60.0;
 
 impl TeamContext {
     fn comfort(&self, id: ChampId) -> f32 {
@@ -133,8 +138,14 @@ impl TeamContext {
     }
 }
 
-/// Hot path used by the search. `picks.len() <= 5`.
+/// Hot path used by the search: the composition plus how contested its champions are.
 pub fn score(db: &ChampionDb, picks: &[ChampId], ctx: &TeamContext) -> f32 {
+    let meta = if ctx.meta.is_empty() { 0.0 } else { picks.iter().map(|&c| ctx.meta.get(c as usize).copied().unwrap_or(0.0)).sum::<f32>() };
+    composition(db, picks, ctx) + META_POINTS * meta
+}
+
+/// How well the picks fit together, for this team and against this opponent. `picks.len() <= 5`.
+pub fn composition(db: &ChampionDb, picks: &[ChampId], ctx: &TeamContext) -> f32 {
     let n = picks.len();
     if n == 0 {
         return NEUTRAL;
@@ -282,7 +293,7 @@ pub fn report(db: &ChampionDb, picks: &[ChampId], ctx: &TeamContext, opponent: O
                 }
             }
     }
-    CompReport { n, score: score(db, picks, ctx), totals: t, ad_share, roles, gauges, warnings }
+    CompReport { n, score: composition(db, picks, ctx), totals: t, ad_share, roles, gauges, warnings }
 }
 
 #[cfg(test)]
@@ -322,7 +333,7 @@ mod tests {
         let db = ChampionDb::builtin();
         let (w, adj) = weights_vs(&OpponentTendency { early_aggression: 1.0, split_131: 0.0, split_14: 0.0, gank_top: 0.0 });
         assert!(w.early > 2.0 && adj.iter().any(|a| a.code == "early_weight"));
-        let aggressive = TeamContext { weights: w, comfort: vec![] };
+        let aggressive = TeamContext { weights: w, comfort: vec![], ..Default::default() };
         let neutral = TeamContext::default();
         // Same three champs plus either an early jungler or a late one.
         let base = ids(&db, &["K'Sante", "Orianna", "Kai'Sa", "Rakan"]);
@@ -342,7 +353,7 @@ mod tests {
         let (w, adj) = weights_vs(&opp);
         assert_eq!(w.side_min, VS_SIDE_AVG);
         assert!(adj.iter().any(|a| a.code == "side_floor"));
-        let ctx = TeamContext { weights: w, comfort: vec![] };
+        let ctx = TeamContext { weights: w, comfort: vec![], ..Default::default() };
         // Same comp except the top laner: a split-push duelist vs a tank.
         let base = ids(&db, &["Sejuani", "Orianna", "Kai'Sa", "Rakan"]);
         let mut duelist = base.clone();

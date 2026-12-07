@@ -3,14 +3,14 @@
 # phys/magic = damage profile, tank = frontline, cc = hard crowd control, clear = waveclear,
 # side = side-lane / split-push strength, early = early-game skirmish power.
 name,roles,phys,magic,tank,cc,clear,side,early
-Aatrox,T,5,0,2,2,3,4,4
+Aatrox,TJ,5,0,2,2,3,4,4
 Ahri,M,0,4,0,2,4,1,3
 Akali,MT,1,5,0,0,2,4,3
 Akshan,MT,4,0,0,0,3,4,3
 Alistar,S,0,1,5,5,1,0,4
-Ambessa,T,5,0,2,1,2,4,4
+Ambessa,TJ,5,0,2,1,2,4,4
 Amumu,JS,0,4,4,5,3,0,2
-Anivia,M,0,5,1,3,5,0,1
+Anivia,MT,0,5,1,3,5,0,1
 Annie,MS,0,5,0,4,4,0,3
 Aphelios,B,5,0,0,1,4,1,1
 Ashe,BS,4,0,0,4,3,1,2
@@ -27,19 +27,19 @@ Caitlyn,B,5,0,0,1,3,1,4
 Camille,T,5,0,1,3,1,5,3
 Cassiopeia,MT,0,5,0,3,4,1,2
 Cho'Gath,TM,0,3,5,4,3,1,2
-Corki,M,3,3,0,0,4,2,2
+Corki,MB,3,3,0,0,4,2,2
 Darius,T,5,0,3,2,2,3,4
 Diana,JM,0,5,1,3,3,1,3
 Dr. Mundo,TJ,1,2,5,1,2,3,2
 Draven,B,5,0,0,1,2,1,5
 Ekko,JM,0,5,1,2,3,3,3
-Elise,J,0,4,1,3,1,1,5
+Elise,JS,0,4,1,3,1,1,5
 Evelynn,J,0,5,0,1,1,2,2
 Ezreal,B,4,1,0,0,3,1,2
 Fiddlesticks,J,0,5,0,4,4,0,2
 Fiora,T,5,0,1,1,2,5,3
 Fizz,M,0,5,0,2,2,2,3
-Galio,MS,0,3,3,5,3,1,3
+Galio,MST,0,3,3,5,3,1,3
 Gangplank,T,4,1,1,1,4,4,2
 Garen,T,5,0,3,1,2,3,3
 Gnar,T,4,0,3,4,3,2,3
@@ -55,7 +55,7 @@ Ivern,J,0,2,1,3,2,0,2
 Janna,S,0,1,0,4,1,0,2
 Jarvan IV,J,5,0,2,4,2,1,4
 Jax,TJ,4,1,2,2,2,5,3
-Jayce,TM,5,0,0,1,4,3,4
+Jayce,TMJ,5,0,0,1,4,3,4
 Jhin,B,5,0,0,2,3,1,3
 Jinx,B,5,0,0,1,4,1,1
 K'Sante,T,3,0,5,4,2,2,3
@@ -77,6 +77,7 @@ Lee Sin,J,5,0,1,3,2,2,5
 Leona,S,0,1,5,5,0,0,4
 Lillia,J,0,5,1,3,4,1,2
 Lissandra,M,0,4,2,5,3,0,3
+Locke,M,0,5,0,1,3,2,3
 Lucian,BM,5,0,0,0,3,1,5
 Lulu,S,0,2,0,3,1,0,3
 Lux,SM,0,5,0,3,4,0,2
@@ -94,21 +95,21 @@ Nami,S,0,3,0,4,1,0,3
 Nasus,T,4,1,3,1,3,4,1
 Nautilus,S,0,2,5,5,1,0,4
 Neeko,MS,0,5,0,4,3,1,3
-Nidalee,J,0,4,0,0,3,1,5
+Nidalee,JT,0,4,0,0,3,1,5
 Nilah,B,5,0,0,1,3,1,2
 Nocturne,J,5,0,1,2,3,2,3
 Nunu & Willump,J,0,4,4,4,4,0,4
 Olaf,TJ,5,0,2,1,3,3,4
 Orianna,M,0,5,1,4,4,1,2
 Ornn,T,1,2,5,5,2,1,2
-Pantheon,TMS,5,0,1,3,2,2,5
+Pantheon,TMSJ,5,0,1,3,2,2,5
 Poppy,TJS,4,0,4,4,2,2,3
 Pyke,S,4,0,0,4,0,1,4
 Qiyana,MJ,5,0,0,3,2,2,4
 Quinn,T,5,0,0,1,2,4,4
 Rakan,S,0,3,1,5,0,0,3
 Rammus,J,0,3,5,4,2,0,3
-Rek'Sai,J,5,0,2,3,2,2,5
+Rek'Sai,JT,5,0,2,3,2,2,5
 Rell,S,0,2,5,5,1,0,3
 Renata Glasc,S,0,3,0,4,1,0,3
 Renekton,T,5,0,3,3,3,3,5
@@ -147,7 +148,7 @@ Twisted Fate,M,1,4,0,3,4,3,2
 Twitch,BJ,5,1,0,1,3,1,2
 Udyr,JT,2,3,3,2,3,2,3
 Urgot,T,5,0,3,2,3,2,3
-Varus,BM,4,2,0,3,3,1,3
+Varus,BMT,4,2,0,3,3,1,3
 Vayne,BT,5,0,0,1,2,3,1
 Veigar,MS,0,5,0,4,3,0,1
 Vel'Koz,MS,0,5,0,2,4,0,2
@@ -167,6 +168,7 @@ Yone,MT,5,1,0,3,3,4,3
 Yorick,T,5,0,2,1,4,5,2
 Yunara,B,5,0,0,1,4,1,2
 Yuumi,S,0,2,0,1,0,0,1
+Zaahen,TJ,5,0,3,2,3,4,3
 Zac,JT,0,4,5,5,2,1,3
 Zed,M,5,0,0,0,3,3,4
 Zeri,B,5,0,0,0,4,1,2

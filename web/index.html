@@ -24,13 +24,27 @@
         <summary><span id="data-label"></span></summary>
         <div class="menu-body">
           <p id="data-note" class="small"></p>
+          <section id="lib" class="lib" hidden>
+            <h4 data-i18n="lib_title"></h4>
+            <label><span data-i18n="us"></span><select id="lib-us"></select></label>
+            <label><span data-i18n="them"></span><select id="lib-them"></select></label>
+            <div class="row">
+              <label><span data-i18n="lib_season"></span><select id="lib-season"><option value="16" selected>2026</option><option value="15">2025</option><option value="" data-i18n="all"></option></select></label>
+              <label><span data-i18n="lib_n"></span><select id="lib-n"><option>10</option><option selected>20</option><option>40</option></select></label>
+            </div>
+            <button id="lib-load" class="primary" data-i18n="lib_load"></button>
+            <p id="lib-status" class="small muted" role="status"></p>
+            <p class="small muted" data-i18n="lib_notice"></p>
+          </section>
           <label class="file"><span data-i18n="load_files"></span><input id="m-files" type="file" accept=".json,application/json" multiple></label>
           <p class="small muted" data-i18n="load_hint"></p>
           <button id="m-reset" class="ghost" data-i18n="reset_samples"></button>
+          <p id="m-unsaved" class="note small" hidden data-i18n="data_unsaved"></p>
           <p id="m-count" class="small muted"></p>
           <p id="perf" class="small muted"></p>
         </div>
       </details>
+      <button id="report-open" data-i18n="rep_open"></button>
       <button id="bg-open" class="ghost" data-i18n="bg_button"></button>
       <button id="lang" class="ghost" title="English / 한국어">EN / KO</button>
       <button id="assist-open" class="assist-toggle" aria-controls="assist" aria-expanded="false" data-i18n="as_open"></button>
@@ -81,6 +95,7 @@
       <aside class="panel" id="m-cards">
         <h2 data-i18n="insights"></h2>
         <div id="m-insights"></div>
+        <div id="m-league"></div>
         <h2 data-i18n="implications"></h2>
         <div id="m-implications"></div>
       </aside>
@@ -117,6 +132,7 @@
       <button id="d-new" data-i18n="new_series"></button>
       <span class="sep"></span>
       <label class="check"><input id="d-link" type="checkbox" checked><span data-i18n="link"></span></label>
+      <label id="d-meta-label" class="check" hidden><input id="d-meta" type="checkbox" checked><span id="d-meta-text"></span></label>
     </section>
 
     <section class="draft-grid">
@@ -267,6 +283,18 @@
   <dialog id="bg-dialog" aria-labelledby="bg-title">
     <div class="dlg-head"><h3 id="bg-title" data-i18n="bg_title"></h3><button id="bg-close" class="ghost" data-i18n="close"></button></div>
     <div id="bg-body"></div>
+  </dialog>
+
+  <dialog id="report-dialog" aria-labelledby="report-title">
+    <div class="dlg-head"><h3 id="report-title" data-i18n="rep_title"></h3>
+      <div class="row">
+        <button id="report-share" class="primary" hidden data-i18n="rep_share"></button>
+        <button id="report-print" data-i18n="rep_print"></button>
+        <button id="report-save" data-i18n="rep_save"></button>
+        <button id="report-close" class="ghost" data-i18n="close"></button>
+      </div></div>
+    <!-- No scripts run in the report; same-origin + modals are what printing the frame needs. -->
+    <iframe id="report-frame" sandbox="allow-same-origin allow-modals" title="Report"></iframe>
   </dialog>
 
   <dialog id="settings-dialog" aria-labelledby="set-title">

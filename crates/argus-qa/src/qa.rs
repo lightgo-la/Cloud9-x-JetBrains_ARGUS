@@ -29,7 +29,7 @@ pub fn random_style(rng: &mut Rng, name: String) -> TeamStyle {
     let base = sample_teams();
     let g = normalized(rng, 4); // top, mid, bot, no early gank
     let f = normalized(rng, 3);
-    let start = 165 + rng.below(100) as u32;
+    let start = 130 + rng.below(100) as u32;
     TeamStyle {
         name: leak(name),
         players: base[rng.below(3)].players,
@@ -288,8 +288,8 @@ pub fn draft_run(run: u64, seed: u64, db: &ChampionDb, b: &mut Book, stats: &mut
     let our_t = random_tendency(&mut rng);
     let (w_link, _) = weights_vs(&opp);
     let comfort = |rng: &mut Rng| (0..db.len()).map(|_| if rng.chance(0.06) { 1.0 } else { 0.0 }).collect::<Vec<f32>>();
-    let us = TeamContext { weights: w_link, comfort: comfort(&mut rng) };
-    let them = TeamContext { weights: weights_vs(&our_t).0, comfort: comfort(&mut rng) };
+    let us = TeamContext { weights: w_link, comfort: comfort(&mut rng), ..Default::default() };
+    let them = TeamContext { weights: weights_vs(&our_t).0, comfort: comfort(&mut rng), ..Default::default() };
     let cfg = SearchConfig { depth: 3, beam: 5, root_width: 6 };
     let engine = auto_draft(db, &us, &them, cfg, &mut stats.recommend_ms);
     let random = random_draft(db, &mut rng);
@@ -323,7 +323,7 @@ pub fn draft_run(run: u64, seed: u64, db: &ChampionDb, b: &mut Book, stats: &mut
 
     // Closed loop: same draft without the macro link.
     if opp.split_131 > 0.5 || opp.early_aggression > 0.6 || opp.gank_top > 0.5 {
-        let plain = TeamContext { weights: Default::default(), comfort: us.comfort.clone() };
+        let plain = TeamContext { weights: Default::default(), comfort: us.comfort.clone(), ..Default::default() };
         let mut scratch = Vec::new();
         let unlinked = auto_draft(db, &plain, &them, cfg, &mut scratch);
         let counter = |st: &DraftState| report(db, st.picks(Side::Blue), &us, Some(&opp)).warnings.iter().filter(|w| w.code.starts_with("vs_")).count() as u64;

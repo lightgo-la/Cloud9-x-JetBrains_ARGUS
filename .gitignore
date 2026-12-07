@@ -3,3 +3,13 @@
 /server/node_modules
 /server/.argus-local.json
 /.idea/
+
+# Sky's The Limit 2026 hackathon data: licensed, must not be committed, in any form.
+# The data belongs outside this folder; these lines are the safety net.
+stl-hackathon-2026-grid-starter/
+*.zst
+*.jsonl
+*.parquet
+*.sqlite
+*.duckdb
+GRID-*.json

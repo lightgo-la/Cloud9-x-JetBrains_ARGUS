@@ -246,7 +246,7 @@ mod tests {
         let db = ChampionDb::builtin();
         let ctx = TeamContext::default();
         let (w, _) = weights_vs(&OpponentTendency { early_aggression: 0.8, split_131: 0.6, split_14: 0.1, gank_top: 0.7 });
-        let wary = TeamContext { weights: w, comfort: vec![] };
+        let wary = TeamContext { weights: w, comfort: vec![], ..Default::default() };
         let line = ["Azir", "Rell", "Vi", "Jinx", "Orianna", "Sejuani", "Caitlyn", "Ahri", "Graves", "K'Sante", "Nautilus", "Gnar", "Kalista", "Lulu", "Varus", "Braum", "Thresh"];
         let mut checked = 0;
         // Every position from the first pick onwards, both evaluation contexts, several beams.
@@ -278,7 +278,7 @@ mod tests {
         let mut comfort = vec![0.0; db.len()];
         let lee = db.lookup("Lee Sin").unwrap();
         comfort[lee as usize] = 1.0;
-        let red = TeamContext { weights: Default::default(), comfort };
+        let red = TeamContext { weights: Default::default(), comfort, ..Default::default() };
         let st = DraftState::new([ChampSet::EMPTY; 2]);
         let r = recommend(&db, &neutral, &red, &st, SearchConfig::default()).unwrap();
         assert_eq!((r.side, r.action), (Side::Blue, Action::Ban));
@@ -290,7 +290,7 @@ mod tests {
         let db = ChampionDb::builtin();
         let neutral = TeamContext::default();
         let (w, _) = weights_vs(&OpponentTendency { early_aggression: 1.0, ..Default::default() });
-        let wary = TeamContext { weights: w, comfort: vec![] };
+        let wary = TeamContext { weights: w, comfort: vec![], ..Default::default() };
         let mut st = DraftState::new([ChampSet::EMPTY; 2]);
         play(&db, &mut st, &["Azir", "Rell", "Vi", "Jinx", "Orianna", "Sejuani"]);
         let early_avg = |ctx: &TeamContext| {

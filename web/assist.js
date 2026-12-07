@@ -164,9 +164,9 @@ async function ask(tab, text) {
     });
     if (!res.headers.get("content-type")?.startsWith("text/event-stream")) {
       const j = await res.json().catch(() => ({}));
-      fail(res.status === 404 || res.status === 501 ? "no_server" : j.kind ?? "other", { message: j.error ?? `HTTP ${res.status}` });
+      fail([404, 405, 501].includes(res.status) ? "no_server" : j.kind ?? "other", { message: j.error ?? `HTTP ${res.status}` });
       if (j.kind === "budget") meta.insertAdjacentHTML("beforeend", ` <button type="button" class="ghost small" data-open-settings>⚙ ${esc(t("set_button"))}</button>`);
-      if (res.status === 404 || res.status === 501) status = { state: "offline" };
+      if ([404, 405, 501].includes(res.status)) status = { state: "offline" };
       return;
     }
     let finished = false;

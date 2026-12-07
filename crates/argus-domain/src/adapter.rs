@@ -71,10 +71,9 @@ pub fn normalize_event_name(s: &str) -> String {
 
 /// A GRID-style series event stream (kebab-case event names, per-player ids).
 ///
-/// NOTE: this is ARGUS' own documented shape modelled on GRID's event
-/// conventions, not a verbatim copy of GRID's schema. Mapping real GRID
-/// payloads only requires editing this adapter.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+/// NOTE: this is ARGUS' own compact, one-file-per-game shape modelled on GRID's event conventions.
+/// Real GRID series feeds are converted to it by the `argus-grid` crate (`argus import`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GridDoc {
     #[serde(default)]
@@ -86,6 +85,8 @@ pub struct GridDoc {
     pub players: Vec<GridPlayer>,
     #[serde(default)]
     pub duration_ms: u32,
+    #[serde(default)]
+    pub info: MatchInfo,
     pub events: Vec<GridEvent>,
 }
 
@@ -124,6 +125,10 @@ pub struct GridEvent {
     pub monster: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub victim_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assist_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u8>,
     /// For `positions-snapshot`: `[playerId, x, y]` per player.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub positions: Option<Vec<(String, f32, f32)>>,
@@ -208,6 +213,11 @@ pub fn grid_to_timeline(doc: &GridDoc) -> Result<MatchTimeline, AdapterError> {
                     kind: EventKind::MonsterKilled { monster },
                 });
             }
+            "level-up" => {
+                if let (Some(p), Some(level)) = (pid(&e.player_id), e.level) {
+                    events.push(GameEvent { t, participant: Some(p), side: side_of(Some(p)), pos, kind: EventKind::LevelUp { level } });
+                }
+            }
             "champion-kill" | "player-killed-player" => {
                 let Some(victim) = pid(&e.victim_id) else { continue };
                 let p = pid(&e.player_id);
@@ -216,7 +226,7 @@ pub fn grid_to_timeline(doc: &GridDoc) -> Result<MatchTimeline, AdapterError> {
                     participant: p,
                     side: side_of(p),
                     pos,
-                    kind: EventKind::ChampionKill { victim },
+                    kind: EventKind::ChampionKill { victim, assists: e.assist_ids.iter().filter_map(|a| ids.get(a.as_str()).copied()).collect() },
                 });
             }
             _ => {}
@@ -230,6 +240,7 @@ pub fn grid_to_timeline(doc: &GridDoc) -> Result<MatchTimeline, AdapterError> {
         tracks,
         events,
         duration: doc.duration_ms,
+        info: doc.info.clone(),
     };
     m.finalize().map_err(AdapterError)?;
     Ok(m)
@@ -241,6 +252,16 @@ pub fn grid_to_timeline(doc: &GridDoc) -> Result<MatchTimeline, AdapterError> {
 
 /// Accepts either a raw Match-V5 timeline DTO (`{metadata, info:{frames}}`)
 /// or a bundle `{ "match": <match DTO>, "timeline": <timeline DTO>, "teamNames": {"100": .., "200": ..} }`.
+/// Tournament exports (Leaguepedia's "V5 data") are the same DTOs without the `metadata` / `info`
+/// wrapper; both forms are read.
+///
+/// What tournament files taught us (found by `argus-qa real`):
+/// * `teamPosition` is unreliable there — shuffled, with one `AFK` per team — so it counts only if a team's
+///   five positions are the five roles; otherwise the participant order is used, which tournament lobbies
+///   keep (top, jungle, mid, bot, support);
+/// * `WARD_PLACED` with `wardType: "UNDEFINED"` is not a ward (Jhin traps, Bard shrines, ...);
+///   without it the counts equal Riot's own `wardsPlaced`;
+/// * player names carry the team tag ("C9 Player"), used as the team name when none is given.
 ///
 /// Known limitations of the source (surfaced, not hidden):
 /// * positions exist only once per frame (default 60 s) — 5 s pathing is interpolated;
@@ -255,14 +276,36 @@ struct RiotBundle {
     timeline: Option<RiotTimeline>,
     #[serde(rename = "teamNames")]
     team_names: Option<HashMap<String, String>>,
-    metadata: Option<RiotMeta>,
-    info: Option<RiotTimelineInfo>,
+    /// A timeline DTO on its own, wrapped or not.
+    #[serde(flatten)]
+    root: RiotTimeline,
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RiotTimeline {
     metadata: Option<RiotMeta>,
-    info: RiotTimelineInfo,
+    info: Option<RiotTimelineInfo>,
+    // Unwrapped form.
+    frames: Option<Vec<RiotFrame>>,
+    game_id: Option<RiotGameId>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RiotGameId {
+    Number(u64),
+    Text(String),
+}
+
+impl RiotGameId {
+    fn with_platform(&self, platform: Option<&str>) -> String {
+        let id = match self {
+            RiotGameId::Number(n) => n.to_string(),
+            RiotGameId::Text(s) => s.clone(),
+        };
+        platform.map(|p| format!("{p}_{id}")).unwrap_or(id)
+    }
 }
 
 #[derive(Deserialize)]
@@ -310,13 +353,29 @@ struct RiotEvent {
     killer_team_id: Option<u16>,
     monster_type: Option<String>,
     victim_id: Option<u8>,
+    #[serde(default)]
+    assisting_participant_ids: Vec<u8>,
     position: Option<RiotPos>,
 }
 
 #[derive(Deserialize)]
 struct RiotMatch {
     metadata: Option<RiotMeta>,
-    info: RiotMatchInfo,
+    info: Option<RiotMatchInfo>,
+    // Unwrapped form.
+    #[serde(flatten)]
+    bare: RiotMatchBare,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RiotMatchBare {
+    #[serde(default)]
+    game_duration: u32,
+    game_version: Option<String>,
+    participants: Option<Vec<RiotMatchParticipant>>,
+    platform_id: Option<String>,
+    game_id: Option<RiotGameId>,
 }
 
 #[derive(Deserialize)]
@@ -324,6 +383,7 @@ struct RiotMatch {
 struct RiotMatchInfo {
     #[serde(default)]
     game_duration: u32,
+    game_version: Option<String>,
     participants: Vec<RiotMatchParticipant>,
 }
 
@@ -339,6 +399,27 @@ struct RiotMatchParticipant {
     summoner_name: Option<String>,
 }
 
+impl RiotMatchParticipant {
+    fn name(&self) -> String {
+        [&self.riot_id_game_name, &self.summoner_name].into_iter().flatten().find(|n| !n.is_empty()).cloned().unwrap_or_default()
+    }
+}
+
+/// Roles of one team's players, given in participant order.
+fn team_roles(team: &[&RiotMatchParticipant]) -> Vec<Role> {
+    let stated: Vec<Role> = team.iter().filter_map(|p| Role::parse(&p.team_position)).collect();
+    if stated.len() == team.len() && Role::ALL.iter().all(|r| stated.contains(r)) {
+        return stated;
+    }
+    (0..team.len()).map(|i| Role::from_index(i % 5)).collect()
+}
+
+/// The tag all five players carry in front of their names ("C9 Player" -> "C9").
+fn team_tag<'a>(names: &[&'a str]) -> Option<&'a str> {
+    let tag = names.first()?.split_once(' ')?.0;
+    (names.len() == 5 && !tag.is_empty() && names.iter().all(|n| n.split_once(' ').is_some_and(|(t, _)| t == tag))).then_some(tag)
+}
+
 impl TimelineAdapter for RiotMatchV5Adapter {
     fn id(&self) -> &'static str {
         "riot-match-v5"
@@ -346,32 +427,35 @@ impl TimelineAdapter for RiotMatchV5Adapter {
 
     fn parse(&self, raw: &str) -> Result<MatchTimeline, AdapterError> {
         let b: RiotBundle = serde_json::from_str(raw).map_err(|e| AdapterError(e.to_string()))?;
-        let (meta, info) = match (b.timeline, b.metadata, b.info) {
-            (Some(t), _, _) => (t.metadata, t.info),
-            (None, meta, Some(info)) => (meta, info),
-            _ => return Err(AdapterError("missing timeline.info.frames".into())),
-        };
-        if info.frames.is_empty() {
+        let timeline = b.timeline.unwrap_or(b.root);
+        let frames = timeline.info.map(|i| i.frames).or(timeline.frames).ok_or_else(|| AdapterError("missing timeline.info.frames".into()))?;
+        if frames.is_empty() {
             return Err(AdapterError("timeline has no frames".into()));
         }
-        let match_id = meta
-            .and_then(|m| m.match_id)
-            .or_else(|| b.match_.as_ref().and_then(|m| m.metadata.as_ref()).and_then(|m| m.match_id.clone()))
-            .unwrap_or_else(|| "riot-match".into());
+        let mut match_id = timeline.metadata.and_then(|m| m.match_id);
+        let mut info = None;
+        if let Some(m) = b.match_ {
+            let bare_id = m.bare.game_id.as_ref().map(|g| g.with_platform(m.bare.platform_id.as_deref()));
+            match_id = match_id.or_else(|| m.metadata.and_then(|m| m.match_id)).or(bare_id);
+            let bare = RiotMatchInfo { game_duration: m.bare.game_duration, game_version: m.bare.game_version, participants: m.bare.participants.unwrap_or_default() };
+            info = Some(m.info.unwrap_or(bare));
+        }
+        let match_id = match_id.or_else(|| timeline.game_id.map(|g| g.with_platform(None))).unwrap_or_else(|| "riot-match".into());
 
         // Riot participantId (1..=10) -> internal id.
         let mut map = [255u8; 11];
         let mut participants = Vec::with_capacity(10);
-        if let Some(m) = &b.match_ {
-            for p in &m.info.participants {
-                let side = if p.team_id == 200 { Side::Red } else { Side::Blue };
-                let role = Role::parse(&p.team_position).unwrap_or_else(|| Role::from_index((p.participant_id as usize - 1) % 5));
-                let id = participant_id(side, role);
-                if (1..=10).contains(&p.participant_id) {
-                    map[p.participant_id as usize] = id;
+        if let Some(info) = &info {
+            for side in Side::BOTH {
+                let mut team: Vec<&RiotMatchParticipant> = info.participants.iter().filter(|p| (p.team_id == 200) == (side == Side::Red)).collect();
+                team.sort_by_key(|p| p.participant_id);
+                for (p, role) in team.iter().zip(team_roles(&team)) {
+                    let id = participant_id(side, role);
+                    if (1..=10).contains(&p.participant_id) {
+                        map[p.participant_id as usize] = id;
+                    }
+                    participants.push(Participant { id, side, role, champion: p.champion_name.clone(), player: p.name() });
                 }
-                let player = p.riot_id_game_name.clone().or_else(|| p.summoner_name.clone()).unwrap_or_default();
-                participants.push(Participant { id, side, role, champion: p.champion_name.clone(), player });
             }
         } else {
             // Without the match DTO the conventional order is top, jungle, mid, bot, support.
@@ -386,7 +470,7 @@ impl TimelineAdapter for RiotMatchV5Adapter {
         let internal = |rid: Option<u8>| rid.and_then(|r| map.get(r as usize).copied()).filter(|&v| v < 10);
 
         let mut tracks: Vec<Vec<PositionSample>> = vec![Vec::new(); 10];
-        for f in &info.frames {
+        for f in &frames {
             for (k, pf) in &f.participant_frames {
                 let (Ok(rid), Some(pos)) = (k.parse::<u8>(), pf.position) else { continue };
                 if let Some(id) = internal(Some(rid)) {
@@ -394,7 +478,10 @@ impl TimelineAdapter for RiotMatchV5Adapter {
                 }
             }
         }
-        let mut teams = [String::from("Blue Team"), String::from("Red Team")];
+        let mut teams = Side::BOTH.map(|side| {
+            let names: Vec<&str> = participants.iter().filter(|p| p.side == side).map(|p| p.player.as_str()).collect();
+            team_tag(&names).unwrap_or(if side == Side::Blue { "Blue Team" } else { "Red Team" }).to_string()
+        });
         if let Some(names) = &b.team_names {
             if let Some(n) = names.get("100") {
                 teams[0] = n.clone();
@@ -411,22 +498,24 @@ impl TimelineAdapter for RiotMatchV5Adapter {
             tracks,
             events: Vec::new(),
             duration: 0,
+            info: MatchInfo { patch: info.as_ref().and_then(|i| i.game_version.clone()).unwrap_or_default(), ..Default::default() },
         };
         // `gameDuration` is seconds since patch 11.20 and milliseconds before it; whole seconds
         // also truncate the end, so Riot's final frame (stamped at game end) wins. Event times are
         // not trusted for this: one corrupt timestamp would stretch the game to 49 days.
-        let declared = b.match_.as_ref().map(|m| m.info.game_duration).unwrap_or(0);
+        let declared = info.as_ref().map(|i| i.game_duration).unwrap_or(0);
         let declared_ms = if declared > 100_000 { declared } else { declared.saturating_mul(1000) };
-        let last_frame = info.frames.iter().map(|f| f.timestamp).max().unwrap_or(0);
+        let last_frame = frames.iter().map(|f| f.timestamp).max().unwrap_or(0);
         m.duration = declared_ms.max(last_frame);
         m.finalize().map_err(AdapterError)?;
 
         let side_of = |p: Option<u8>| p.map(|p| if p < 5 { Side::Blue } else { Side::Red });
         let mut events = Vec::new();
-        for f in &info.frames {
+        for f in &frames {
             for e in &f.events {
                 let pos = e.position.map(|p| Coord::new(p.x, p.y));
                 match normalize_event_name(&e.kind).as_str() {
+                    "ward-placed" if e.ward_type.as_deref() == Some("UNDEFINED") => {} // traps, shrines: not wards
                     "ward-placed" => {
                         let p = internal(e.creator_id);
                         let est = p.and_then(|p| m.position_at(p, e.timestamp));
@@ -454,7 +543,7 @@ impl TimelineAdapter for RiotMatchV5Adapter {
                     "champion-kill" => {
                         let Some(victim) = internal(e.victim_id) else { continue };
                         let p = internal(e.killer_id);
-                        events.push(GameEvent { t: e.timestamp, participant: p, side: side_of(p), pos, kind: EventKind::ChampionKill { victim } });
+                        events.push(GameEvent { t: e.timestamp, participant: p, side: side_of(p), pos, kind: EventKind::ChampionKill { victim, assists: e.assisting_participant_ids.iter().filter_map(|&a| internal(Some(a))).collect() } });
                     }
                     _ => {}
                 }
@@ -578,6 +667,61 @@ mod tests {
         assert_eq!(m.events[0].participant, Some(red_sup));
         assert_eq!(m.events[0].side, Some(Side::Red));
         assert_eq!(m.participants[participant_id(Side::Blue, Role::Top) as usize].player, "p10");
+    }
+
+    /// The shape of a real tournament export: no wrappers, shuffled positions with an `AFK`, tagged names.
+    fn tournament_json(wrapped: bool, names: &str) -> String {
+        let positions = ["AFK", "BOTTOM", "UTILITY", "TOP", "JUNGLE", "AFK", "UTILITY", "TOP", "BOTTOM", "JUNGLE"];
+        let parts: Vec<String> = positions
+            .iter()
+            .enumerate()
+            .map(|(i, pos)| {
+                let (team, tag) = if i < 5 { (100, "C9") } else { (200, "FUR") };
+                format!(r#"{{"participantId":{},"teamId":{team},"championName":"Ahri","teamPosition":"{pos}","riotIdGameName":"{tag} p{}","summonerName":""}}"#, i + 1, i + 1)
+            })
+            .collect();
+        let m = format!(r#"{{"gameDuration":120,"gameId":480123,"platformId":"LOLTMNT02","participants":[{}]}}"#, parts.join(","));
+        let t = r#"{"frameInterval":60000,"gameId":480123,"participants":[{"participantId":1,"puuid":"x"}],"frames":[
+            {"timestamp":0,"participantFrames":{"2":{"position":{"x":1000,"y":1000}}},"events":[]},
+            {"timestamp":60000,"participantFrames":{"2":{"position":{"x":3000,"y":1000}}},"events":[
+              {"type":"WARD_PLACED","timestamp":30000,"creatorId":2,"wardType":"YELLOW_TRINKET"},
+              {"type":"WARD_PLACED","timestamp":31000,"creatorId":2,"wardType":"UNDEFINED"},
+              {"type":"WARD_PLACED","timestamp":32000,"creatorId":0,"wardType":"CONTROL_WARD"}]}]}"#;
+        if wrapped { format!(r#"{{"match":{{"info":{m}}},"timeline":{{"info":{t}}}{names}}}"#) } else { format!(r#"{{"match":{m},"timeline":{t}{names}}}"#) }
+    }
+
+    #[test]
+    fn tournament_exports_without_wrappers_are_read() {
+        let m = parse_any(&tournament_json(false, "")).unwrap();
+        assert_eq!((m.source.as_str(), m.match_id.as_str(), m.duration), ("riot-match-v5", "LOLTMNT02_480123", 120_000));
+        assert_eq!(m.teams, ["C9".to_string(), "FUR".to_string()], "team tags stand in for missing team names");
+        // The stated positions are not five roles: the participant order counts.
+        for (side, first) in [(Side::Blue, 1), (Side::Red, 6)] {
+            for role in Role::ALL {
+                assert!(m.participant(side, role).player.ends_with(&format!("p{}", first + role.index())), "{side:?} {role:?}");
+            }
+        }
+        assert_eq!(m.tracks[participant_id(Side::Blue, Role::Jungle) as usize].len(), 2);
+        let wards = |m: &MatchTimeline| m.events.iter().filter(|e| matches!(e.kind, EventKind::WardPlaced { .. })).count();
+        assert_eq!(wards(&m), 2, "UNDEFINED is a trap or shrine, not a ward");
+        // Same content with wrappers, and explicit names win over tags.
+        let named = parse_any(&tournament_json(true, r#","teamNames":{"100":"Cloud9","200":"FURIA"}"#)).unwrap();
+        assert_eq!(named.teams, ["Cloud9".to_string(), "FURIA".to_string()]);
+        assert_eq!(named.participants.iter().map(|p| p.player.clone()).collect::<Vec<_>>(), m.participants.iter().map(|p| p.player.clone()).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_bare_timeline_is_read_on_its_own() {
+        let raw = r#"{"frameInterval":60000,"gameId":7,"frames":[{"timestamp":0,"participantFrames":{"1":{"position":{"x":1,"y":1}}},"events":[]},{"timestamp":60000,"participantFrames":{},"events":[]}]}"#;
+        let m = parse_any(raw).unwrap();
+        assert_eq!((m.match_id.as_str(), m.teams[0].as_str()), ("7", "Blue Team"));
+    }
+
+    #[test]
+    fn team_tags_need_all_five_players() {
+        assert_eq!(team_tag(&["C9 a", "C9 b", "C9 c", "C9 d", "C9 e"]), Some("C9"));
+        assert_eq!(team_tag(&["C9 a", "C9 b", "C9 c", "C9 d", "TL e"]), None);
+        assert_eq!(team_tag(&["solo", "queue", "players", "no", "tag"]), None);
     }
 
     #[test]

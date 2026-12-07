@@ -137,7 +137,14 @@ pub enum EventKind {
     /// (Riot Match-V5) and the placer's interpolated position was used instead.
     WardPlaced { ward: WardKind, pos_estimated: bool },
     MonsterKilled { monster: Monster },
-    ChampionKill { victim: u8 },
+    /// `assists`: empty if the source does not say.
+    ChampionKill {
+        victim: u8,
+        #[serde(default)]
+        assists: Vec<u8>,
+    },
+    /// `participant` reached `level`. For a jungler, level 2 marks where the first camp died.
+    LevelUp { level: u8 },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -164,9 +171,38 @@ pub struct MatchTimeline {
     /// Sorted by time.
     pub events: Vec<GameEvent>,
     pub duration: Millis,
+    #[serde(default)]
+    pub info: MatchInfo,
+}
+
+/// What a source may know about a match beyond the play on the map. Empty means unknown.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MatchInfo {
+    /// `"16.17"`; decides the timers.
+    pub patch: String,
+    /// ISO date (and time).
+    pub date: String,
+    pub event: String,
+    pub winner: Option<Side>,
+    /// Bans and picks in draft order.
+    pub draft: Vec<DraftMove>,
+    /// The source reports control wards but no trinket wards (GRID).
+    pub control_wards_only: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DraftMove {
+    pub side: Side,
+    pub ban: bool,
+    pub champion: String,
 }
 
 impl MatchTimeline {
+    pub fn timers(&self) -> &'static crate::rules::Timers {
+        crate::rules::Timers::for_patch(&self.info.patch)
+    }
+
     /// Sorts tracks and events and checks the participant invariant.
     pub fn finalize(&mut self) -> Result<(), String> {
         self.participants.sort_by_key(|p| p.id);
@@ -274,8 +310,7 @@ mod tests {
                 PositionSample { t: 0, pos: Coord::new(0.0, 0.0) },
             ]],
             events: vec![],
-            duration: 0,
-        };
+            duration: 0, info: MatchInfo::default() };
         m.finalize().unwrap();
         assert_eq!(m.duration, 2000);
         assert_eq!(m.position_at(0, 1000), Some(Coord::new(50.0, 50.0)));

@@ -90,6 +90,15 @@ impl Argus {
     pub fn series_new(&mut self, mode: &str, best_of: u8, us_side: &str) -> Result<String, JsError> {
         self.e.series_new(mode, best_of, us_side).map_err(js)
     }
+    pub fn load_draft_meta(&mut self, json: &str) -> Result<String, JsError> {
+        self.e.load_draft_meta(json).map_err(js)
+    }
+    pub fn series_save(&self) -> String {
+        self.e.series_save_json()
+    }
+    pub fn series_restore(&mut self, saved: &str) -> Result<String, JsError> {
+        self.e.series_restore(saved).map_err(js)
+    }
     pub fn set_teams(&mut self, us: &str, them: &str, link: bool) -> String {
         self.e.set_teams(us, them, link)
     }

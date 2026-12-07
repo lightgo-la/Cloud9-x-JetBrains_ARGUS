@@ -59,7 +59,69 @@ pub struct Series {
     history: Vec<ChampId>,
 }
 
+/// A series as it is stored between sessions. Champions are named, not numbered: ids move when the
+/// attribute table grows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedSeries {
+    pub mode: FearlessMode,
+    pub best_of: u8,
+    pub us_side: Side,
+    pub games: Vec<SavedGame>,
+    /// Moves of the current game in order; `None` is a skipped ban.
+    pub moves: Vec<Option<String>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SavedGame {
+    pub us_side: Side,
+    pub us_picks: Vec<String>,
+    pub them_picks: Vec<String>,
+    pub us_bans: Vec<String>,
+    pub them_bans: Vec<String>,
+}
+
 impl Series {
+    pub fn save(&self, db: &ChampionDb) -> SavedSeries {
+        let names = |ids: &[ChampId]| ids.iter().map(|&c| db.get(c).name.clone()).collect::<Vec<_>>();
+        SavedSeries {
+            mode: self.mode,
+            best_of: self.best_of,
+            us_side: self.us_side,
+            games: self
+                .games
+                .iter()
+                .map(|g| SavedGame { us_side: g.us_side, us_picks: names(&g.us_picks), them_picks: names(&g.them_picks), us_bans: names(&g.us_bans), them_bans: names(&g.them_bans) })
+                .collect(),
+            moves: self.history.iter().map(|&c| (c != NO_BAN).then(|| db.get(c).name.clone())).collect(),
+        }
+    }
+
+    /// Rebuilds a saved series by replaying it through the normal rules, so a stored file can never
+    /// produce a state that could not have been drafted.
+    pub fn restore(db: &ChampionDb, saved: &SavedSeries) -> Result<Series, String> {
+        if saved.best_of == 0 || saved.games.len() >= saved.best_of as usize {
+            return Err(format!("{} finished games do not fit a best of {}", saved.games.len(), saved.best_of));
+        }
+        let ids = |names: &[String]| names.iter().map(|n| db.lookup(n).ok_or_else(|| format!("unknown champion {n:?}"))).collect::<Result<Vec<ChampId>, String>>();
+        let mut s = Series::new(saved.mode, saved.best_of, saved.us_side);
+        for (i, g) in saved.games.iter().enumerate() {
+            let rec = GameRecord { number: i + 1, us_side: g.us_side, us_picks: ids(&g.us_picks)?, them_picks: ids(&g.them_picks)?, us_bans: ids(&g.us_bans)?, them_bans: ids(&g.them_bans)? };
+            let picks: ChampSet = rec.us_picks.iter().chain(&rec.them_picks).copied().collect();
+            if rec.us_picks.len() != 5 || rec.them_picks.len() != 5 || picks.len() != 10 {
+                return Err(format!("game {} does not have ten different picks", i + 1));
+            }
+            s.games.push(rec);
+        }
+        s.reset_game(); // applies the locks of the finished games
+        for m in &saved.moves {
+            match m {
+                Some(name) => s.apply(db, ids(std::slice::from_ref(name))?[0]).map_err(|e| format!("{name}: {e}"))?,
+                None => s.skip_ban().map_err(|e| e.to_string())?,
+            }
+        }
+        Ok(s)
+    }
+
     pub fn new(mode: FearlessMode, best_of: u8, us_side: Side) -> Series {
         let mut s = Series { mode, best_of: best_of.max(1), games: Vec::new(), us_side, draft: DraftState::new([ChampSet::EMPTY; 2]), history: Vec::new() };
         s.draft = DraftState::new(s.locks_by_side());
@@ -258,5 +320,47 @@ mod tests {
             s.apply(&db, db.lookup(n).unwrap()).unwrap_or_else(|e| panic!("{n}: {e}"));
         }
         assert_eq!(s.finish_game(Side::Blue), Err(DraftError::SeriesOver));
+    }
+
+    #[test]
+    fn a_saved_series_comes_back_exactly() {
+        let db = ChampionDb::builtin();
+        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue);
+        full_game(&db, &mut s, G1);
+        s.finish_game(Side::Red).unwrap();
+        s.skip_ban().unwrap();
+        s.apply(&db, db.lookup("Zed").unwrap()).unwrap();
+        let json = serde_json::to_string(&s.save(&db)).unwrap();
+        let mut r = Series::restore(&db, &serde_json::from_str(&json).unwrap()).unwrap();
+        assert_eq!(r.save(&db), s.save(&db));
+        assert_eq!((r.game_number(), r.us_side, r.draft.step), (2, Side::Red, 2));
+        assert_eq!(r.locks(), s.locks());
+        assert_eq!(r.history(), s.history());
+        // Undo works on the restored game, too.
+        assert!(r.undo() && r.undo() && !r.undo());
+    }
+
+    #[test]
+    fn a_damaged_save_is_refused() {
+        let db = ChampionDb::builtin();
+        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue);
+        full_game(&db, &mut s, G1);
+        s.finish_game(Side::Blue).unwrap();
+        let good = s.save(&db);
+        let bad = |f: &dyn Fn(&mut SavedSeries)| {
+            let mut x = good.clone();
+            f(&mut x);
+            Series::restore(&db, &x).expect_err("must be refused")
+        };
+        assert!(bad(&|x| x.moves = vec![Some("Nobody".into())]).contains("unknown champion"));
+        assert!(bad(&|x| x.moves = vec![Some("Zed".into()), Some("Zed".into())]).contains("Zed"), "banned twice");
+        assert!(bad(&|x| x.best_of = 1).contains("best of 1"));
+        assert!(bad(&|x| x.games[0].us_picks.truncate(4)).contains("ten different picks"));
+        assert!(bad(&|x| x.games[0].us_picks[0] = x.games[0].them_picks[0].clone()).contains("ten different picks"));
+        // Champions locked by game 1 cannot be picked in game 2.
+        let locked = good.games[0].us_picks[0].clone();
+        let mut moves = vec![None; 6];
+        moves.push(Some(locked));
+        assert!(!bad(&|x| x.moves = moves.clone()).is_empty());
     }
 }

@@ -37,6 +37,8 @@ pub struct VisionReport {
     pub control_share: f32,
     /// Wards whose position was estimated from the placer (Riot data).
     pub estimated_positions: usize,
+    /// The source knows control wards only (GRID), so counts cannot be compared with other sources.
+    pub control_only: bool,
     /// Highest cell value (wards per window) — for colour scaling.
     pub peak: f32,
     pub per_game: Vec<GameVision>,
@@ -48,6 +50,7 @@ pub fn objective_vision(games: &[TeamGame], monster: Option<Monster>, window_ms:
     assert_eq!(grid.len(), CELLS);
     grid.fill(0.0);
     let mut r = VisionReport { monster, window_s: window_ms / 1000, ..Default::default() };
+    r.control_only = !games.is_empty() && games.iter().all(|g| g.m.info.control_wards_only);
     let (mut near, mut control) = (0usize, 0usize);
     for g in games {
         let spawns: Vec<(Monster, Millis)> = objective_spawns(g.m).into_iter().filter(|(m, _)| monster.is_none_or(|x| x == *m)).collect();

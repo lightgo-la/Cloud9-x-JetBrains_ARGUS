@@ -67,7 +67,7 @@ fn random_ctx(rng: &mut Rng, db: &ChampionDb) -> TeamContext {
     let t = OpponentTendency { early_aggression: rng.f32(), split_131: rng.f32(), split_14: rng.f32() * 0.5, gank_top: rng.f32() };
     let weights = if rng.chance(0.7) { weights_vs(&t).0 } else { Default::default() };
     let comfort = if rng.chance(0.6) { (0..db.len()).map(|_| if rng.chance(0.08) { rng.f32() } else { 0.0 }).collect() } else { vec![] };
-    TeamContext { weights, comfort }
+    TeamContext { weights, comfort, ..Default::default() }
 }
 
 type Snap = (u8, [ChampId; 20], [ChampSet; 2], [ChampSet; 2], [ChampSet; 2]);
@@ -495,11 +495,11 @@ fn random_timeline(rng: &mut Rng) -> MatchTimeline {
         let kind = match rng.below(3) {
             0 => EventKind::WardPlaced { ward: WardKind::Stealth, pos_estimated: rng.chance(0.3) },
             1 => EventKind::MonsterKilled { monster: Monster::ALL[rng.below(4)] },
-            _ => EventKind::ChampionKill { victim: rng.below(10) as u8 },
+            _ => EventKind::ChampionKill { victim: rng.below(10) as u8, assists: (0..rng.below(4)).map(|_| rng.below(12) as u8).collect() },
         };
         events.push(GameEvent { t, participant, side, pos, kind });
     }
-    let mut m = MatchTimeline { match_id: "fuzz".into(), source: "qc".into(), teams: ["A".into(), "B".into()], participants, tracks, events, duration };
+    let mut m = MatchTimeline { match_id: "fuzz".into(), source: "qc".into(), teams: ["A".into(), "B".into()], participants, tracks, events, duration, info: MatchInfo { patch: ["", "15.2", "15.10", "16.17", "x"][rng.below(5)].into(), control_wards_only: rng.chance(0.3), ..Default::default() } };
     m.finalize().unwrap();
     m
 }

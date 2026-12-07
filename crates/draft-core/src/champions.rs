@@ -103,6 +103,13 @@ impl ChampionDb {
     pub fn is_empty(&self) -> bool {
         self.champs.is_empty()
     }
+    /// Lets a champion be played in more roles.
+    pub fn add_roles(&mut self, id: ChampId, mask: u8) {
+        if let Some(c) = self.champs.get_mut(id as usize) {
+            c.roles |= mask & 0b1_1111;
+        }
+    }
+
     pub fn get(&self, id: ChampId) -> &Champion {
         &self.champs[id as usize]
     }

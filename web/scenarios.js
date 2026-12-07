@@ -183,7 +183,7 @@ async function generateWithAI() {
     });
     if (!res.headers.get("content-type")?.startsWith("text/event-stream")) {
       const j = await res.json().catch(() => ({}));
-      const kind = res.status === 404 ? "no_server" : j.kind ?? "other";
+      const kind = [404, 405, 501].includes(res.status) ? "no_server" : j.kind ?? "other";
       throw Object.assign(new Error(j.error ?? `HTTP ${res.status}`), { kind });
     }
     const reader = res.body.getReader();
@@ -563,6 +563,15 @@ export function scenariosContext() {
       return { n: i + 1, source: s.source, selected_for_simulation: s.selected, title: tx.title, summary: tx.summary, plan: s.plan, evidence: tx.evidence, win_conditions: s.win_conditions, risks: s.risks };
     }),
   };
+}
+
+/** Plans and results of the current matchup for the team report: formatted, not escaped. */
+export function scenariosReport() {
+  const them = getMatchup().them;
+  const plans = lib.filter((s) => s.matchup?.them === them).map((s) => ({ ...texts(s), plan: Object.keys(PLAN_FIELDS).map((f) => [t(`f_${f}`), valueLabel(f, s.plan[f])]), phases: s.phases, win_conditions: s.win_conditions, risks: s.risks, opponent_response: s.opponent_response }));
+  if (!simOut || simOut.inputs?.opponent_team !== them) return { plans, sim: null };
+  const rows = series().map((s) => [s.name, `${pct(s.r.win_rate, 1)} (${pct(s.r.win_ci95[0], 1)}–${pct(s.r.win_ci95[1], 1)})`, s.baseline ? "—" : pp(s.delta), goldFmt(s.r.gold[2].p50), `${s.r.dragons_us.toFixed(1)} : ${s.r.dragons_them.toFixed(1)}`, `${s.r.barons_us.toFixed(2)} : ${s.r.barons_them.toFixed(2)}`]);
+  return { plans, sim: { head: ["", t("sim_win_est"), t("sim_vs_base"), t("sim_m_gold15"), t("sim_m_dragons"), t("sim_m_baron")], rows, meta: t("sim_meta", { runs: simOut.runs, seed: simOut.seed, ms: simOut.ms.toFixed(0) }) } };
 }
 
 export function initScenarios(opts) {

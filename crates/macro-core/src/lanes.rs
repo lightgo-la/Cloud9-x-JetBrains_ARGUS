@@ -5,9 +5,9 @@ use argus_domain::{Millis, Role, Zone, zone};
 use serde::Serialize;
 
 pub const STEP_MS: Millis = 5_000;
-pub const EARLY: (Millis, Millis) = (90_000, 600_000);
+pub const EARLY: (Millis, Millis) = (60_000, 600_000);
 pub const MID_GAME: (Millis, Millis) = (840_000, 1_200_000);
-/// Bot laner spends more than this share of 1:30–10:00 in the top lane -> lane swap.
+/// Bot laner spends more than this share of 1:00–10:00 in the top lane -> lane swap.
 pub const LANE_SWAP_SHARE: f32 = 0.4;
 /// Bot laner spends more than this share of 14:00–20:00 in the mid lane -> mid shift.
 pub const ADC_MID_SHARE: f32 = 0.35;

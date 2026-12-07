@@ -163,7 +163,7 @@ mod tests {
     fn punish_gank_beats_the_baseline_against_a_predictable_ganker() {
         let opp = Opponent { gank_share: [0.85, 0.05, 0.05], topside_rate: 0.5, ..Opponent::default() };
         let s = suggest(&opp, &Comp::neutral(), &Comp::neutral());
-        let run = |plan| simulate(&SimInput { us: Comp::neutral(), them: Comp::neutral(), opponent: opp, plan, runs: 4000, seed: 11 });
+        let run = |plan| simulate(&SimInput { us: Comp::neutral(), them: Comp::neutral(), opponent: opp, plan, runs: 4000, seed: 11, blue: None });
         let base = run(Plan::default());
         let punish = run(s[0].plan);
         assert!(punish.their_gank_success.unwrap() < base.their_gank_success.unwrap() - 0.1);

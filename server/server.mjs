@@ -30,6 +30,8 @@ export const MODELS = {
 };
 const DEFAULT_MODEL = MODELS[process.env.ARGUS_MODEL] ? process.env.ARGUS_MODEL : "claude-opus-5-5";
 const LOCAL_FILE = path.resolve(process.env.ARGUS_LOCAL_CONFIG ?? path.join(HERE, ".argus-local.json"));
+// Written by `argus import` from licensed data: served to this computer only, never part of web/.
+const LIBRARY = path.resolve(process.env.ARGUS_LIBRARY ?? path.join(os.homedir(), ".argus-lol", "library"));
 const MAX_BODY = 2 * 1024 * 1024; // a conversation replays every context it was asked about
 const MAX_CONTEXT = 200 * 1024;
 const MAX_MESSAGES = 40;
@@ -550,6 +552,26 @@ async function testSettings(req, res) {
   }
 }
 
+// ------------------------------------------------------------------ local match library
+
+/** GET /api/library (index), /api/library/meta, /api/library/games/<id>: files of the library folder. */
+async function library(req, res, rest) {
+  if (!sameOrigin(req)) return sendJson(res, 403, { error: "cross-origin requests are not allowed" });
+  if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" });
+  const game = /^\/games\/([A-Za-z0-9_-]{1,80})$/.exec(rest)?.[1];
+  const file = rest === "" ? "index.json" : rest === "/meta" ? "meta.json" : game ? path.join("games", `${game}.json`) : null;
+  if (!file) return sendJson(res, 404, { error: "not found" });
+  try {
+    const data = await readFile(path.join(LIBRARY, file));
+    res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+    res.end(data);
+  } catch {
+    // No library is the normal case for everyone without the data.
+    if (file === "index.json") return sendJson(res, 200, { available: false });
+    sendJson(res, 404, { error: "not found" });
+  }
+}
+
 // ------------------------------------------------------------------ static files
 
 async function serveStatic(req, res) {
@@ -596,6 +618,7 @@ export const server = http.createServer(async (req, res) => {
       if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" });
       return await scenarios(req, res);
     }
+    if (url.pathname === "/api/library" || url.pathname.startsWith("/api/library/")) return await library(req, res, url.pathname.slice("/api/library".length));
     if (url.pathname === "/api/assist") {
       if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" });
       return await assist(req, res);

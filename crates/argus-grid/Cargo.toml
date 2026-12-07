@@ -1,0 +1,20 @@
+[package]
+name = "argus-grid"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reads GRID series event feeds (League of Legends) into ARGUS games"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+argus-domain.workspace = true
+draft-core.workspace = true
+ruzstd = "0.9.1"
+
+[dev-dependencies]
+macro-core.workspace = true
+argus-sim.workspace = true
+
+[lints]
+workspace = true

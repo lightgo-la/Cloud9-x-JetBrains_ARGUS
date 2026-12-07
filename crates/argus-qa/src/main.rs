@@ -5,8 +5,10 @@
 //!
 //! Reports go to target/qa/{qc,qa}-report.json; exit code 1 if any hard check failed.
 
+mod grid;
 mod qa;
 mod qc;
+mod real;
 mod tally;
 
 use argus_sim::Rng;
@@ -96,6 +98,20 @@ fn main() {
             let hard = analysis.failures() + soft(&draft) + riot.tallies.iter().filter(|t| !t.name.contains("informational")).map(|t| t.fails).sum::<u64>();
             std::process::exit((hard > 0) as i32);
         }
+        Some("grid") => match grid::run(&grid::data_dir(args.get(1)), std::path::Path::new(args.get(2).map(String::as_str).unwrap_or("target/real"))) {
+            Ok(ok) => std::process::exit(!ok as i32),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        },
+        Some("real") => match real::run(std::path::Path::new(args.get(1).map(String::as_str).unwrap_or("target/real"))) {
+            Ok(ok) => std::process::exit(!ok as i32),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        },
         Some("trace") => {
             let run: u64 = arg(&args, "--run", 0);
             let seed: u64 = arg(&args, "--seed", 7_000_000);
@@ -103,7 +119,7 @@ fn main() {
             qa::trace(run, seed.wrapping_add(run * 104_729), side);
         }
         _ => {
-            eprintln!("usage: argus-qa qc [--runs N] [--seed S] | argus-qa qa [--runs N] [--seed S]");
+            eprintln!("usage: argus-qa qc [--runs N] [--seed S] | argus-qa qa [--runs N] [--seed S] | argus-qa real [DIR] | argus-qa grid [DIR]");
             std::process::exit(2);
         }
     }

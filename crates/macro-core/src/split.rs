@@ -1,15 +1,16 @@
 //! Late-game formation: 1-3-1 / 1-4 / grouped, positional spread and side-lane occupancy.
 
+use crate::jungle::LOW_RES_MS;
 use crate::{TeamGame, centroid, rate};
 use argus_domain::{Coord, Millis, Zone, zone};
 use serde::Serialize;
 
 pub const FROM_MS: Millis = 1_200_000;
 pub const STEP_MS: Millis = 10_000;
-/// Everyone within this distance of the team centroid -> grouped.
-pub const GROUP_RADIUS: f32 = 2_500.0;
-/// The non-split members must stay within this distance of their own centroid.
-pub const CLUSTER_RADIUS: f32 = 3_000.0;
+/// How far apart (from their centroid) players may be and still act together.
+pub const CLUSTER_RADIUS: f32 = 2_800.0;
+/// A lone side-laner this far from the others is a splitter, not part of the group.
+pub const SPLIT_DISTANCE: f32 = 3_300.0;
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -40,9 +41,16 @@ impl Default for SplitReport {
     }
 }
 
-fn tight(points: &[Coord], radius: f32) -> bool {
-    let c = centroid(points);
-    points.iter().all(|p| p.dist(c) <= radius)
+/// Some `keep` of the points are together: real teams nearly always have someone warding, resetting or
+/// catching a wave (asking for all of them left 58 % of real snapshots unclassified, this leaves 17 %).
+fn together(points: &[Coord], keep: usize) -> bool {
+    let n = points.len();
+    n >= keep
+        && (0u32..1 << n).filter(|m| m.count_ones() as usize == keep).any(|m| {
+            let some: Vec<Coord> = (0..n).filter(|i| m >> i & 1 == 1).map(|i| points[i]).collect();
+            let c = centroid(&some);
+            some.iter().all(|p| p.dist(c) <= CLUSTER_RADIUS)
+        })
 }
 
 /// Snapshots on each side whose majority decides a snapshot (rotations are transient).
@@ -57,22 +65,25 @@ pub fn classify(points: &[Coord]) -> Option<Shape> {
         return None;
     }
     let full = points.len() >= 5;
-    if tight(points, GROUP_RADIUS) {
-        return full.then_some(Shape::Grouped);
-    }
-    let (mut top, mut bot) = (0, 0);
+    let (mut top, mut bot) = (Vec::new(), Vec::new());
     let mut rest = Vec::with_capacity(5);
     for &p in points {
         match zone(p) {
-            Zone::TopLane => top += 1,
-            Zone::BotLane => bot += 1,
+            Zone::TopLane => top.push(p),
+            Zone::BotLane => bot.push(p),
             _ => rest.push(p),
         }
     }
-    if top == 1 && bot == 1 && rest.len() >= 2 && tight(&rest, CLUSTER_RADIUS) {
+    let lone = match (top.as_slice(), bot.as_slice()) {
+        ([p], []) | ([], [p]) => Some(*p),
+        _ => None,
+    };
+    if top.len() == 1 && bot.len() == 1 && rest.len() >= 2 && together(&rest, 2) && !together(points, points.len() - 1) {
         Some(Shape::OneThreeOne)
-    } else if top + bot == 1 && rest.len() >= 3 && tight(&rest, CLUSTER_RADIUS) {
+    } else if lone.is_some_and(|p| p.dist(centroid(&rest)) > SPLIT_DISTANCE) && together(&rest, 3) {
         full.then_some(Shape::OneFour)
+    } else if together(points, 4) {
+        full.then_some(Shape::Grouped)
     } else {
         Some(Shape::Other)
     }
@@ -96,7 +107,15 @@ pub fn analyze(games: &[TeamGame]) -> SplitReport {
     for &g in games {
         let own_base = Zone::base_of(g.side);
         let mut raw = Vec::new();
-        for t in (FROM_MS..=g.m.duration).step_by(STEP_MS as usize) {
+        // Between sparse frames (Riot: 60 s) interpolated players stand where nobody was: read the
+        // shape only where positions are real, and do not smooth over minutes.
+        let sparse = g.m.sample_interval_ms() > LOW_RES_MS;
+        let times: Vec<Millis> = if sparse {
+            g.m.tracks[g.m.members(g.side)[0].id as usize].iter().map(|s| s.t).filter(|&t| t >= FROM_MS && t <= g.m.duration).collect()
+        } else {
+            (FROM_MS..=g.m.duration).step_by(STEP_MS as usize).collect()
+        };
+        for t in times {
             let pts: Vec<Coord> = g
                 .m
                 .members(g.side)
@@ -111,7 +130,7 @@ pub fn analyze(games: &[TeamGame]) -> SplitReport {
             side += pts.iter().filter(|&&p| matches!(zone(p), Zone::TopLane | Zone::BotLane)).count() as f64 / pts.len() as f64;
             n += 1;
         }
-        for s in smooth(&raw) {
+        for s in if sparse { raw } else { smooth(&raw) } {
             counts[s as usize] += 1;
         }
     }

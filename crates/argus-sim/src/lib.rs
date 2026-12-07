@@ -20,6 +20,8 @@ pub const SNAPSHOT_MS: u32 = 2_000;
 const TICK_MS: u32 = 1_000;
 const SPEED: f32 = 380.0; // units per second
 const CAMP_CLEAR_MS: u32 = 20_000;
+const LEAVE_BASE_MS: u32 = 3_000;
+const INVADE_END_MS: u32 = CAMP_FIRST_SPAWN - 5_000;
 const GANK_HOLD_MS: u32 = 18_000;
 const SEGMENT_MS: u32 = 90_000;
 const LATE_GAME_MS: u32 = 1_200_000;
@@ -97,7 +99,7 @@ pub struct TeamStyle {
     /// Probability of the alternative 6-camp route (skips the second camp first).
     pub alt_route: f32,
     pub invade: f32,
-    /// Probability that the first gank (before ~4:00) goes top / mid / bot.
+    /// Probability that the first gank (before ~3:30) goes top / mid / bot.
     pub gank: [f32; 3],
     pub gank_window_s: (u32, u32),
     pub lane_swap: f32,
@@ -124,7 +126,7 @@ pub fn sample_teams() -> Vec<TeamStyle> {
             alt_route: 0.3,
             invade: 0.12,
             gank: [0.3, 0.3, 0.25],
-            gank_window_s: (195, 235),
+            gank_window_s: (160, 200),
             lane_swap: 0.1,
             adc_mid_after14: 0.5,
             formation: [0.3, 0.3, 0.4],
@@ -144,7 +146,7 @@ pub fn sample_teams() -> Vec<TeamStyle> {
             alt_route: 0.2,
             invade: 0.4,
             gank: [0.7, 0.1, 0.1],
-            gank_window_s: (195, 225),
+            gank_window_s: (160, 190),
             lane_swap: 0.0,
             adc_mid_after14: 0.85,
             formation: [0.65, 0.15, 0.2],
@@ -164,7 +166,7 @@ pub fn sample_teams() -> Vec<TeamStyle> {
             alt_route: 0.5,
             invade: 0.0,
             gank: [0.1, 0.15, 0.6],
-            gank_window_s: (200, 240),
+            gank_window_s: (165, 205),
             lane_swap: 0.6,
             adc_mid_after14: 0.3,
             formation: [0.1, 0.6, 0.3],
@@ -322,13 +324,14 @@ fn plan_side(style: &TeamStyle, side: Side, duration: u32, rng: &mut Rng) -> Sid
     let mut pos = camp_pos(camps[0], side);
     // After a level-1 invade the jungler first has to walk back to the start camp.
     let mut t = if invade {
-        (85_000 + travel_ms(invade_spots[Role::Jungle.index()], pos)).max(90_000)
+        (INVADE_END_MS + travel_ms(invade_spots[Role::Jungle.index()], pos)).max(CAMP_FIRST_SPAWN)
     } else {
-        90_000u32
+        CAMP_FIRST_SPAWN
     };
     let mut gank = None;
     let do_gank = |t: &mut u32, pos: &mut Coord, stops: &mut Vec<Stop>, lane: Lane, rng: &mut Rng| {
-        let target = rng.jitter(lane_spot(lane, side), 350.0);
+        // Up to the enemy laner, coming from the own side.
+        let target = rng.jitter(toward(lane_spot(lane, side.other()), lane_spot(lane, side), 500.0), 200.0);
         let travel = travel_ms(*pos, target);
         let depart = (*t).max(gank_goal.saturating_sub(travel));
         if depart > *t {
@@ -344,7 +347,7 @@ fn plan_side(style: &TeamStyle, side: Side, duration: u32, rng: &mut Rng) -> Sid
         let cpos = camp_pos(camp, side);
         if let (Some(lane), None) = (gank_lane, gank)
             && i >= 2 {
-                let lane_pos = lane_spot(lane, side);
+                let lane_pos = lane_spot(lane, side.other());
                 let next_done = t + travel_ms(pos, cpos) + CAMP_CLEAR_MS + travel_ms(cpos, lane_pos);
                 if next_done > gank_goal {
                     gank = Some(do_gank(&mut t, &mut pos, &mut stops, lane, rng));
@@ -358,10 +361,10 @@ fn plan_side(style: &TeamStyle, side: Side, duration: u32, rng: &mut Rng) -> Sid
     if let (Some(lane), None) = (gank_lane, gank) {
         gank = Some(do_gank(&mut t, &mut pos, &mut stops, lane, rng));
     }
-    // --- roam own jungle and river (never a lane) until mid game
+    // --- roam the own jungle (never a lane, never past an enemy laner) until mid game
     let roam: Vec<Coord> = camp_sites()
         .into_iter()
-        .filter(|s| s.owner.is_none() || s.owner == Some(side))
+        .filter(|s| s.owner == Some(side))
         .map(|s| s.pos)
         .collect();
     while t < MID_GAME_MS {
@@ -441,25 +444,30 @@ struct Objective {
     kill: Option<(u32, Side)>,
 }
 
+/// Respawn timer after the kills so far.
+type Respawn = fn(&[Option<Side>]) -> u32;
+
 fn plan_objectives(duration: u32, rng: &mut Rng) -> Vec<Objective> {
     let mut out = Vec::new();
-    let mut chain = |monster: Monster, first: u32, respawn: Option<u32>, kill_delay: (u32, u32), rng: &mut Rng| {
+    let mut chain = |monster: Monster, first: u32, respawn: Option<Respawn>, kill_delay: (u32, u32), rng: &mut Rng| {
         let mut spawn = first;
+        let mut killers = Vec::new();
         while spawn < duration {
             let k = spawn + rng.range_ms(kill_delay.0, kill_delay.1);
             let killer = if rng.chance(0.5) { Side::Blue } else { Side::Red };
             let kill = (k < duration).then_some((k, killer));
             out.push(Objective { monster, spawn, kill });
+            killers.push(Some(killer));
             match (respawn, kill) {
-                (Some(r), Some((k, _))) => spawn = k + r,
+                (Some(r), Some((k, _))) => spawn = k + r(&killers),
                 _ => break,
             }
         }
     };
-    chain(Monster::Dragon, DRAGON_FIRST_SPAWN, Some(DRAGON_RESPAWN), (30_000, 120_000), rng);
+    chain(Monster::Dragon, DRAGON_FIRST_SPAWN, Some(|ks| dragon_respawn(ks.iter().copied())), (30_000, 120_000), rng);
     chain(Monster::Grubs, GRUBS_SPAWN, None, (20_000, 60_000), rng);
     chain(Monster::Herald, HERALD_SPAWN, None, (20_000, 80_000), rng);
-    chain(Monster::Baron, BARON_FIRST_SPAWN, Some(BARON_RESPAWN), (60_000, 300_000), rng);
+    chain(Monster::Baron, BARON_FIRST_SPAWN, Some(|_| BARON_RESPAWN), (60_000, 300_000), rng);
     out
 }
 
@@ -471,10 +479,10 @@ impl SidePlan {
         if self.away[r].iter().any(|w| w.contains(t)) {
             return (fountain, true);
         }
-        if self.invade && (30_000..85_000).contains(&t) {
+        if self.invade && (LEAVE_BASE_MS..INVADE_END_MS).contains(&t) {
             return (self.invade_spots[r], false);
         }
-        if t < 15_000 {
+        if t < LEAVE_BASE_MS {
             return (fountain, false);
         }
         if t >= LATE_GAME_MS
@@ -482,7 +490,7 @@ impl SidePlan {
                 return (seg.targets[r], false);
             }
         if role == Role::Jungle {
-            if t < 90_000 || self.jungle_stops.first().is_some_and(|s| t < s.from) {
+            if t < CAMP_FIRST_SPAWN || self.jungle_stops.first().is_some_and(|s| t < s.from) {
                 return (camp_pos(self.camps[0], self.side), false);
             }
             if let Some(s) = self.jungle_stops.iter().find(|s| t >= s.from && t < s.to) {
@@ -686,6 +694,7 @@ pub fn simulate(game_id: &str, series_id: &str, blue: &TeamStyle, red: &TeamStyl
         ],
         players,
         duration_ms: duration,
+        info: MatchInfo::default(), // no patch: current timers, and no league to compare with
         events,
     };
 

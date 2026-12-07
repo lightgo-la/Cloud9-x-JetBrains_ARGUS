@@ -23,6 +23,8 @@ pub struct Engine {
     them_ctx: TeamContext,
     opp_tendency: Option<OpponentTendency>,
     adjustments: Vec<Adjustment>,
+    /// Presence of every champion in professional drafts; empty without statistics.
+    priority: Vec<f32>,
     heat: Vec<f32>,
     tracks: Vec<f32>,
 }
@@ -34,8 +36,11 @@ impl Default for Engine {
 }
 
 fn to_opponent(t: &Tendency) -> OpponentTendency {
-    let gank_top = if t.ganks_reliable { t.gank_share[0] } else { 0.0 };
-    OpponentTendency { early_aggression: t.early_aggression, split_131: t.split_131, split_14: t.split_14, gank_top }
+    // Professional teams have no gank-lane habit (see `macro_core::baseline`): only the planted styles of
+    // synthetic games may move the draft that way.
+    let gank_top = if t.ganks_reliable && t.split_index.is_none() { t.gank_share[0] } else { 0.0 };
+    let [split_131, split_14] = t.split_index.unwrap_or([t.split_131, t.split_14]);
+    OpponentTendency { early_aggression: t.early_aggression, split_131, split_14, gank_top }
 }
 
 fn parse_side(s: &str) -> Result<Side, String> {
@@ -55,6 +60,7 @@ impl Engine {
             them_ctx: TeamContext::default(),
             opp_tendency: None,
             adjustments: Vec::new(),
+            priority: Vec::new(),
             heat: vec![0.0; CELLS],
             tracks: Vec::new(),
         }
@@ -254,7 +260,7 @@ impl Engine {
             "our_picks": us_used, "their_picks": them_used,
             "neutral_roles": {"us": us.known.iter().filter(|k| !**k).count(), "them": them.known.iter().filter(|k| !**k).count()},
         });
-        (scenario_core::SimInput { us, them, opponent, plan: scenario_core::Plan::default(), runs: 2000, seed: 2026 }, info)
+        (scenario_core::SimInput { us, them, opponent, plan: scenario_core::Plan::default(), runs: 2000, seed: 2026, blue: Some(self.series.us_side == Side::Blue) }, info)
     }
 
     /// Inputs the scenario tools would use right now (opponent tendencies, both comps).
@@ -345,8 +351,26 @@ impl Engine {
             _ => Default::default(),
         };
         self.adjustments = adj;
-        self.us_ctx = TeamContext { weights: us_w, comfort: us_comfort };
-        self.them_ctx = TeamContext { weights: them_w, comfort: them_comfort };
+        self.us_ctx = TeamContext { weights: us_w, comfort: us_comfort, meta: self.priority.clone() };
+        self.them_ctx = TeamContext { weights: them_w, comfort: them_comfort, meta: self.priority.clone() };
+    }
+
+    /// Champion statistics of professional drafts (`meta.json` of the library); an empty text removes them.
+    /// Returns `{"patch", "games"}` or `null`. Champions may gain roles, so the list has to be read again.
+    pub fn load_draft_meta(&mut self, json: &str) -> Result<String, String> {
+        let out = if json.trim().is_empty() {
+            self.db = ChampionDb::builtin();
+            self.priority = Vec::new();
+            Value::Null
+        } else {
+            let meta = draft_core::DraftMeta::parse(json)?;
+            self.db = ChampionDb::builtin();
+            meta.add_roles(&mut self.db);
+            self.priority = meta.priority(&self.db);
+            json!({"patch": meta.patch, "games": meta.games})
+        };
+        self.refresh_contexts();
+        Ok(out.to_string())
     }
 
     fn ctx_by_side(&self) -> (&TeamContext, &TeamContext) {
@@ -400,6 +424,18 @@ impl Engine {
         .to_string()
     }
 
+    /// The series and the current draft, for storing between sessions.
+    pub fn series_save_json(&self) -> String {
+        serde_json::to_string(&self.series.save(&self.db)).unwrap()
+    }
+
+    /// Continues a stored series. On an error the current one is left as it is.
+    pub fn series_restore(&mut self, saved: &str) -> Result<String, String> {
+        let saved = serde_json::from_str(saved).map_err(|e| format!("invalid saved series: {e}"))?;
+        self.series = draft_core::Series::restore(&self.db, &saved)?;
+        Ok(self.draft_state_json())
+    }
+
     pub fn draft_apply(&mut self, id: u32) -> Result<String, String> {
         let id = ChampId::try_from(id).map_err(|_| "unknown champion".to_string())?;
         self.series.apply(&self.db, id).map_err(|e| e.to_string())?;
@@ -438,6 +474,11 @@ impl Engine {
         let mut v = serde_json::to_value(&r).unwrap();
         v["us"] = json!(r.side == self.series.us_side);
         v["is_ban"] = json!(r.action == Action::Ban);
+        if !self.priority.is_empty() {
+            for (rec, r) in v["recs"].as_array_mut().into_iter().flatten().zip(&r.recs) {
+                rec["presence"] = json!(self.priority[r.champ as usize]);
+            }
+        }
         Ok(v.to_string())
     }
 }

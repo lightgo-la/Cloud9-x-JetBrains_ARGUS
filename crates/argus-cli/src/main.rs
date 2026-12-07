@@ -3,6 +3,7 @@
 //!   argus gen <dir> [--games-per-pair N] [--seed S]
 //!   argus analyze <file.json>... --team NAME
 //!   argus bench [--samples <dir>]
+//!   argus import [--data DIR] [--out DIR] [--since YYYY-MM-DD]   (GRID hackathon data -> local library)
 
 use argus_domain::adapter::parse_any;
 use argus_domain::{MatchTimeline, Monster};
@@ -26,7 +27,8 @@ fn main() {
         Some("gen") => generate(&args[1..]),
         Some("analyze") => analyze(&args[1..]),
         Some("bench") => bench(&args[1..]),
-        _ => Err("usage:\n  argus gen <dir> [--games-per-pair N] [--seed S]\n  argus analyze <file.json>... --team NAME\n  argus bench [--samples <dir>]".to_string()),
+        Some("import") => import(&args[1..]),
+        _ => Err("usage:\n  argus gen <dir> [--games-per-pair N] [--seed S]\n  argus analyze <file.json>... --team NAME\n  argus bench [--samples <dir>]\n  argus import [--data DIR] [--out DIR] [--since YYYY-MM-DD]".to_string()),
     };
     if let Err(e) = result {
         eprintln!("{e}");
@@ -62,6 +64,37 @@ fn generate(args: &[String]) -> Result<(), String> {
     std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&manifest).unwrap()).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("truth.json"), serde_json::to_string_pretty(&truths).unwrap()).map_err(|e| e.to_string())?;
     println!("wrote {} games ({:.1} MB) + 1 Riot sample to {}", games.len(), bytes as f64 / 1e6, dir.display());
+    Ok(())
+}
+
+/// Where the app looks for the library, too (`server/server.mjs`).
+fn default_library() -> Option<PathBuf> {
+    std::env::var_os("ARGUS_LIBRARY").map(PathBuf::from).or_else(|| Some(home()?.join(".argus-lol").join("library")))
+}
+
+fn home() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(PathBuf::from)
+}
+
+fn import(args: &[String]) -> Result<(), String> {
+    use argus_grid::library;
+    let data = arg_value(args, "--data").map(PathBuf::from).or_else(|| std::env::var_os("STL_DATA_DIR").map(PathBuf::from)).unwrap_or_else(|| "../stl-hackathon-2026-grid-starter".into());
+    let out = arg_value(args, "--out").map(PathBuf::from).or_else(default_library).ok_or("import: no home folder — pass --out DIR")?;
+    let since = arg_value(args, "--since").unwrap_or_default();
+    if let Some(repo) = library::inside_repository(&out) {
+        // Some people keep their whole home folder under version control. The library ignores itself there
+        // (`.gitignore` with `*`), but a project is no place for it.
+        if home().is_some_and(|h| h == repo) {
+            eprintln!("note: your home folder {} is a git repository; the library is written with a .gitignore that keeps it out", repo.display());
+        } else {
+            return Err(format!("import: {} is inside the repository {} — the data is licensed and must not be committed; choose a folder outside (--out DIR)", out.display(), repo.display()));
+        }
+    }
+    let t = Instant::now();
+    let corpus = library::read_corpus(&data).map_err(|e| format!("{e}\nimport: clone https://github.com/cloud9esports/stl-hackathon-2026-grid-starter (hackathon participants only) and pass --data DIR"))?;
+    let index = library::write(&corpus, &out, &since)?;
+    println!("{} games of {} teams ({} skipped as invalid) -> {} ({:.0} MB, {:.1} s)", index.games.len(), index.teams.len(), corpus.skipped.len(), out.display(), index.games.iter().map(|g| g.bytes).sum::<usize>() as f64 / 1e6, t.elapsed().as_secs_f64());
+    println!("Licensed for the hackathon project only: do not commit, publish or share this folder.");
     Ok(())
 }
 
@@ -122,7 +155,7 @@ fn bench(args: &[String]) -> Result<(), String> {
     let db = ChampionDb::builtin();
     let neutral = TeamContext::default();
     let (w, _) = weights_vs(&OpponentTendency { early_aggression: 0.6, split_131: 0.5, split_14: 0.1, gank_top: 0.6 });
-    let wary = TeamContext { weights: w, comfort: vec![] };
+    let wary = TeamContext { weights: w, comfort: vec![], ..Default::default() };
     println!("DraftCore ({} champions)", db.len());
     let mut s0 = DraftState::new([ChampSet::EMPTY; 2]);
     let names = ["Azir", "Rell", "Vi", "Jinx", "Orianna", "Sejuani", "Caitlyn"];

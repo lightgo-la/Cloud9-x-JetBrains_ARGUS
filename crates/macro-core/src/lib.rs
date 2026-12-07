@@ -3,6 +3,7 @@
 //! All analyses take the full match list plus a team name and look only at
 //! games that team played, on whichever side it played them.
 
+pub mod baseline;
 pub mod heatmap;
 pub mod jungle;
 pub mod lanes;
