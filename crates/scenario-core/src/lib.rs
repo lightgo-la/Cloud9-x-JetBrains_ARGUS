@@ -5,4 +5,4 @@ pub mod sim;
 pub mod suggest;
 
 pub use plan::Plan;
-pub use sim::{Comp, Opponent, SimInput, SimResult, Suggestion, sensitivity, simulate};
+pub use sim::{Comp, NOTICEABLE, Opponent, Place, SimInput, SimResult, Suggestion, Traits, sensitivity, simulate};

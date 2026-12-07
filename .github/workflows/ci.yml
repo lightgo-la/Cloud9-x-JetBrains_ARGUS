@@ -1,0 +1,100 @@
+# Every push and pull request is built and tested; a push to main that passes is published to GitHub Pages.
+# Needs no secrets: the AI tests talk to a local stand-in for the API, and the licensed GRID data is never used here.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add clippy
+          rustup target add wasm32-unknown-unknown
+          echo "BINDGEN=$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/bin/wasm-bindgen
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
+      - name: wasm-bindgen
+        run: wasm-bindgen --version 2>/dev/null | grep -qF "$BINDGEN" || cargo install wasm-bindgen-cli --version "$BINDGEN" --locked --force
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Rust tests
+        run: cargo test --workspace --locked
+      - name: Build the web app
+        run: ./build-web.sh
+      - name: Server and unit tests
+        run: |
+          npm ci --prefix server
+          node --test tests/server/*.test.mjs tests/web/*.test.mjs tests/live/*.test.mjs
+      - name: Browser tests
+        env:
+          EDGE: /usr/bin/google-chrome
+        run: |
+          python3 -m venv target/venv && target/venv/bin/pip install --quiet pillow
+          mkdir -p target/bg-assets && target/venv/bin/python tests/web/make_bg_assets.py target/bg-assets
+          failed=0
+          for suite in load session mobile library assist flow bg; do
+            echo "::group::$suite"
+            node "tests/web/${suite}_e2e.mjs" || { failed=1; echo "::error::browser suite $suite failed"; }
+            echo "::endgroup::"
+          done
+          exit $failed
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site
+          path: web
+          retention-days: 7
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: pages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: gh-pages
+      - name: Replace the published files
+        run: git rm -rq . && git clean -fdxq
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+      - name: Publish
+        run: |
+          touch .nojekyll
+          git add -A -f
+          git diff --cached --quiet && { echo "nothing changed"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qm "Deploy ARGUS web app (built from main ${GITHUB_SHA::7})"
+          git push origin gh-pages

@@ -127,6 +127,7 @@ async function setup(s) {
     set("g-them", s.them);
     document.querySelector(`#m-who button[data-value="${s.who}"]`).click();
     A.switchTab("draft");
+    window.confirm = () => true; // the draft of the case before is thrown away
     document.getElementById("d-new").click();
     for (let k = 0; k < s.steps; k++) document.getElementById("d-apply-top").click();
     A.scenarios.reset();

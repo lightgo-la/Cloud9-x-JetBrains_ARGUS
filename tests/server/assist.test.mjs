@@ -6,8 +6,10 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 import { startMock } from "./mock_anthropic.mjs";
 import { UsageMeter } from "../../server/pricing.mjs";
+import { validateAssist } from "../../server/server.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = 18765;
@@ -61,6 +63,29 @@ test("static files: index, wasm MIME, traversal blocked", async () => {
     assert.ok([403, 404].includes(r.status), `${p} -> ${r.status}`);
     assert.doesNotMatch(await r.text(), /Anthropic|\[workspace\]/);
   }
+});
+
+test("static files are compressed when the browser can, and carry the security headers", async () => {
+  const get = (p, accept) => new Promise((resolve, reject) => require_http().get(`${BASE}${p}`, { headers: accept ? { "accept-encoding": accept } : {} }, (r) => { const c = []; r.on("data", (d) => c.push(d)); r.on("end", () => resolve({ h: r.headers, body: Buffer.concat(c) })); }).on("error", reject));
+  for (const p of ["/app.js", "/pkg/argus_wasm_bg.wasm"]) {
+    const [plain, packed] = [await get(p), await get(p, "gzip, br")];
+    assert.equal(plain.h["content-encoding"], undefined);
+    assert.equal(packed.h["content-encoding"], "gzip");
+    assert.ok(packed.body.length < 0.6 * plain.body.length, `${p}: ${packed.body.length} of ${plain.body.length}`);
+    assert.ok(gunzipSync(packed.body).equals(plain.body), "same content");
+    assert.equal(packed.h["x-content-type-options"], "nosniff");
+    assert.equal(packed.h["x-frame-options"], "DENY");
+  }
+  assert.match((await get("/")).body.toString(), /http-equiv="Content-Security-Policy"/);
+});
+
+test("a second server on the same port explains itself", async () => {
+  const p = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env: { ...process.env, PORT: String(PORT), ANTHROPIC_API_KEY: "test-key", ARGUS_LOCAL_CONFIG: LOCAL }, stdio: ["ignore", "ignore", "pipe"] });
+  let err = "";
+  p.stderr.on("data", (d) => (err += d));
+  assert.equal(await new Promise((r) => p.on("close", r)), 1);
+  assert.match(err, /already in use/);
+  assert.doesNotMatch(err, /at Server/);
 });
 
 test("status reports model and credential source without exposing it", async () => {
@@ -194,7 +219,8 @@ test("rejects cross-site, DNS-rebinding, non-JSON and oversized requests", async
   });
   assert.equal(rebind, 403);
   const blob = (kb) => JSON.stringify({ ...ask([{ role: "user", content: "x" }]), context: { blob: "x".repeat(kb * 1024) } });
-  assert.equal((await post(json, blob(2100))).status, 413);
+  const big = await post(json, blob(2100));
+  assert.deepEqual([big.status, (await big.json()).kind], [413, "too_long"]);
   assert.equal((await post(json, blob(600))).status, 400, "one context is limited on its own");
   assert.equal((await fetch(`${BASE}/api/assist`)).status, 405);
 });
@@ -212,7 +238,11 @@ test("validates tabs, roles and sizes", async () => {
   }
   assert.equal(await bad(ask([{ role: "user", content: "x".repeat(8001) }])), 400);
   assert.equal(await bad(ask([{ role: "user", content: "x" }], { effort: "max" })), 400);
-  assert.equal(await bad(ask(Array.from({ length: 41 }, (_, i) => (i % 2 ? { role: "assistant", content: [{ type: "text", text: "a" }] } : { role: "user", content: "q" })))), 400);
+  // Question 21 of a conversation (41 messages) used to fail; the end is announced as such.
+  const talk = (n) => ask(Array.from({ length: n }, (_, i) => (i % 2 ? answer : { role: "user", content: i === n - 1 ? "q" : [{ type: "text", text: "q" }] })));
+  assert.equal(validateAssist(talk(41)).question, "q");
+  const long = await sse(talk(201));
+  assert.deepEqual([long.status, long.json.kind], [400, "too_long"]);
 });
 
 // ------------------------------------------------------------------ scenarios
@@ -289,7 +319,7 @@ test("settings: environment key reported, never echoed", async () => {
 });
 
 test("settings: bad input and cross-origin are rejected", async () => {
-  for (const body of [{ api_key: "short" }, { api_key: "has spaces in the key 0123456789" }, { api_key: 42 }, { model: "gpt-4" }, { remember: "yes" }, []]) {
+  for (const body of [{ api_key: "short" }, { api_key: "has spaces in the key 0123456789" }, { api_key: 42 }, { model: "gpt-4" }, { model: "toString" }, { model: "__proto__" }, { remember: "yes" }, []]) {
     const r = await postSettings(body);
     assert.equal(r.status, 400, JSON.stringify(body));
   }

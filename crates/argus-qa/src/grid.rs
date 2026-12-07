@@ -285,10 +285,44 @@ pub fn run(dir: &Path, riot: &Path) -> Result<bool, String> {
     }
     against_feed(&games, &timelines, &mut book, &mut info);
     against_riot(&games, &timelines, riot, &mut book, &mut info);
-    drafts(&argus_grid::library::read_corpus(dir)?, &mut book);
+    let corpus = argus_grid::library::read_corpus(dir)?;
+    drafts(&corpus, &mut book);
+    plans(&corpus, &mut book)?;
     traits(&games, &timelines, &mut book);
     book.print("GRID games");
     info.print("GRID games: how well the analyses see what the feed proves (informational)");
     println!("\n{:.1}s", t0.elapsed().as_secs_f32());
     Ok(book.failures() == 0)
+}
+
+/// Different opponents have to get different plans: the question that showed the old simulator gave one answer to everybody.
+fn plans(corpus: &argus_grid::library::Corpus, book: &mut Book) -> Result<(), String> {
+    use argus_wasm::engine::Engine;
+    let mut teams: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (i, g) in corpus.games.iter().enumerate().filter(|(_, g)| g.patch.starts_with("16.")) {
+        for s in Side::BOTH {
+            teams.entry(corpus.team(g, s)).or_default().push(i);
+        }
+    }
+    let mut sets: BTreeMap<String, usize> = BTreeMap::new();
+    let mut first: BTreeMap<String, usize> = BTreeMap::new();
+    let mut n = 0;
+    for (team, idx) in teams.iter().filter(|(_, v)| v.len() >= MIN_TEAM_GAMES) {
+        let mut e = Engine::new();
+        for &i in idx.iter().rev().take(20) {
+            let g = &corpus.games[i];
+            let doc = convert::to_doc(g, &corpus.roles[i], [corpus.team(g, Side::Blue), corpus.team(g, Side::Red)], "");
+            e.load_match(&serde_json::to_string(&doc).map_err(|e| e.to_string())?)?;
+        }
+        e.set_teams("", team, true);
+        let v: serde_json::Value = serde_json::from_str(&e.scenario_suggest_json()).map_err(|e| e.to_string())?;
+        let names: Vec<&str> = v["scenarios"].as_array().into_iter().flatten().filter_map(|s| s["template"].as_str()).collect();
+        *first.entry(names.first().copied().unwrap_or("").to_string()).or_default() += 1;
+        *sets.entry(names.join(" + ")).or_default() += 1;
+        n += 1;
+    }
+    println!("\nPlans suggested against {n} teams of 2026: {} different sets; first suggestion {first:?}", sets.len());
+    let most = first.values().max().copied().unwrap_or(0);
+    book.check("plans: suggestions depend on the opponent", sets.len() * 3 >= n && most * 2 <= n, || format!("{sets:?}"));
+    Ok(())
 }

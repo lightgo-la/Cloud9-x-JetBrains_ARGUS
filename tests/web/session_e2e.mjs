@@ -83,10 +83,75 @@ try {
   check("the question names the number of matches", /\b2\b/.test(await ev(`window.__asked`)));
   check("samples stay after a reload", (await reload()).synthetic === true);
 
+  // ---- nothing is thrown away without a question
+  const answer = (yes, id) => call((yes, id) => { window.__q = []; window.confirm = (q) => (window.__q.push(q), yes); document.getElementById(id).click(); return window.__q.length; }, yes, id);
+  const game2 = await state();
+  for (const id of ["d-new", "d-reset"]) check(`${id}: declining keeps the draft`, (await answer(false, id)) === 1 && (await state()).series === game2.series);
+  check("resetting the game keeps the finished one", (await answer(true, "d-reset")) === 1 && (await state()).step === 0 && (await state()).game === 2);
+  check("an empty game is reset without a question", (await answer(false, "d-reset")) === 0);
+  check("a new series still asks for the finished game", (await answer(false, "d-new")) === 1 && (await state()).game === 2);
+  check("accepting starts a new series", (await answer(true, "d-new")) === 1 && (await state()).game === 1);
+  check("an empty series is replaced without a question", (await answer(false, "d-new")) === 0);
+
+  // ---- a draft made with the professional roles opens without them
+  const pro = { mode: "off", best_of: 1, us_side: "blue", games: [], moves: [null, null, null, null, null, null, "Brand", "Ornn", "Vi", "Syndra", "Alistar"] };
+  await ev(`localStorage.setItem("argus.series.v1", ${JSON.stringify(JSON.stringify({ series: JSON.stringify(pro), link: true }))}); true`);
+  const restored = await reload();
+  check("a draft survives a role table that does not allow it", restored.step === 11 && restored.error, String(restored.step));
+
+  // ---- keyboard
+  const key = await call(() => {
+    window.confirm = () => true;
+    document.getElementById("d-new").click();
+    window.__argus.switchTab("draft"); // only what is shown can have the focus
+    const list = document.getElementById("d-recs");
+    const first = list.querySelector("li");
+    first.focus();
+    const focused = document.activeElement === first;
+    first.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const one = window.__argus.S.draft.step, again = document.activeElement === list.querySelector("li");
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    return { focused, one, again, two: window.__argus.S.draft.step, alert: document.getElementById("error").getAttribute("role") };
+  });
+  check("recommendations work with the keyboard, and the focus stays in the list", key.focused && key.one === 1 && key.again && key.two === 2 && key.alert === "alert", JSON.stringify(key));
+
+  // ---- a team does not play itself
+  const self = await call(() => {
+    const us = document.getElementById("g-us"), them = document.getElementById("g-them");
+    const before = [us.value, them.value];
+    them.value = us.value;
+    them.dispatchEvent(new Event("change"));
+    return { before, after: [us.value, them.value] };
+  });
+  check("choosing our own team as opponent swaps the two", self.before[0] && self.before[0] !== self.before[1] && self.after.join() === [self.before[1], self.before[0]].join(), JSON.stringify(self));
+
+  // ---- from the scouting report to the draft
+  const go = await call(() => {
+    window.__argus.switchTab("macro");
+    const link = document.getElementById("d-link");
+    link.checked = false;
+    document.getElementById("m-to-draft").click();
+    return { tab: document.querySelector(".tab.on").id, link: link.checked, on: window.__argus.S.draft.link };
+  });
+  check("the scouting step leads to the draft and switches the link on", go.tab === "tab-draft" && go.link, JSON.stringify(go));
+
+  // ---- the widest search does not freeze the page
+  const wide = await call(() => {
+    for (const [id, v] of [["d-depth", 8], ["d-beam", 16], ["d-width", 30]]) document.getElementById(id).value = v;
+    const t0 = performance.now();
+    document.getElementById("d-depth").dispatchEvent(new Event("change", { bubbles: true }));
+    document.getElementById("d-apply-top").click();
+    const ms = performance.now() - t0, text = document.getElementById("d-stats").textContent;
+    for (const [id, v] of [["d-depth", 4], ["d-beam", 6], ["d-width", 10]]) document.getElementById(id).value = v;
+    return { ms, text };
+  });
+  check("the widest search settings answer in time and say how deep they went", wide.ms < 8000 && /depth \d of 8/.test(wide.text), JSON.stringify(wide));
+
   // ---- damaged or missing storage
   await ev(`localStorage.setItem("argus.series.v1", JSON.stringify({ series: '{"mode":"hard","best_of":3,"us_side":"blue","games":[],"moves":["Nobody"]}', link: true })); true`);
   const damaged = await reload();
   check("a damaged stored draft starts a new one without an error", damaged.step === 0 && damaged.error);
+  check("the unreadable draft is kept aside", (await ev(`localStorage.getItem("argus.series.unreadable") ?? ""`)).includes("Nobody"));
   await ev(`IDBFactory.prototype.open = () => { throw new Error("storage disabled"); }; true`);
   await upload("a.json");
   const noStore = await state();
@@ -123,7 +188,10 @@ try {
   await shot("report.png");
   const dl = await call(() => new Promise((resolve) => {
     const click = HTMLAnchorElement.prototype.click;
-    HTMLAnchorElement.prototype.click = function () { HTMLAnchorElement.prototype.click = click; fetch(this.href).then((x) => x.text()).then((text) => resolve({ name: this.download, ok: text === window.__argus.report.current.html && text.startsWith("<!doctype html>") })); };
+    const create = URL.createObjectURL; // the page's policy does not let anybody fetch a blob: address
+    let saved;
+    URL.createObjectURL = (b) => { URL.createObjectURL = create; saved = b; return create.call(URL, b); };
+    HTMLAnchorElement.prototype.click = function () { HTMLAnchorElement.prototype.click = click; saved.text().then((text) => resolve({ name: this.download, ok: text === window.__argus.report.current.html && text.startsWith("<!doctype html>") })); };
     document.getElementById("report-save").click();
   }));
   check("download hands over the same page under a telling name", dl.ok && /^argus-[\w-]+-vs-[\w-]+-\d{4}-\d\d-\d\d\.html$/.test(dl.name), dl.name);

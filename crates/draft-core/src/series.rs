@@ -96,8 +96,9 @@ impl Series {
         }
     }
 
-    /// Rebuilds a saved series by replaying it through the normal rules, so a stored file can never
-    /// produce a state that could not have been drafted.
+    /// Rebuilds a saved series by replaying it through the rules of the draft, so a stored file can never produce an
+    /// impossible one. Only the role rule is left out: which roles a champion can play depends on the table (and on the
+    /// professional statistics, which can be switched off), and a coach must not lose a draft because of that.
     pub fn restore(db: &ChampionDb, saved: &SavedSeries) -> Result<Series, String> {
         if saved.best_of == 0 || saved.games.len() >= saved.best_of as usize {
             return Err(format!("{} finished games do not fit a best of {}", saved.games.len(), saved.best_of));
@@ -115,7 +116,11 @@ impl Series {
         s.reset_game(); // applies the locks of the finished games
         for m in &saved.moves {
             match m {
-                Some(name) => s.apply(db, ids(std::slice::from_ref(name))?[0]).map_err(|e| format!("{name}: {e}"))?,
+                Some(name) => {
+                    let id = ids(std::slice::from_ref(name))?[0];
+                    s.draft.apply(id).map_err(|e| format!("{name}: {e}"))?;
+                    s.history.push(id);
+                }
                 None => s.skip_ban().map_err(|e| e.to_string())?,
             }
         }
@@ -241,6 +246,7 @@ impl Series {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use argus_domain::Role;
 
     fn full_game(db: &ChampionDb, s: &mut Series, names: [&str; 20]) {
         for n in names {
@@ -338,6 +344,24 @@ mod tests {
         assert_eq!(r.history(), s.history());
         // Undo works on the restored game, too.
         assert!(r.undo() && r.undo() && !r.undo());
+    }
+
+    #[test]
+    fn a_draft_survives_a_table_that_knows_fewer_roles() {
+        let mut db = ChampionDb::builtin();
+        let brand = db.lookup("Brand").unwrap();
+        db.add_roles(brand, 1 << Role::Jungle.index());
+        let mut s = Series::new(FearlessMode::Off, 1, Side::Blue);
+        for _ in 0..6 {
+            s.skip_ban().unwrap();
+        }
+        // Blue: Brand (jungle), then Syndra (mid) and Alistar (support) around red's picks.
+        for n in ["Brand", "Ornn", "Vi", "Syndra", "Alistar", "Jinx"] {
+            s.apply(&db, db.lookup(n).unwrap()).unwrap_or_else(|e| panic!("{n}: {e}"));
+        }
+        let plain = ChampionDb::builtin();
+        let r = Series::restore(&plain, &s.save(&db)).unwrap();
+        assert_eq!(r.save(&plain), s.save(&db));
     }
 
     #[test]

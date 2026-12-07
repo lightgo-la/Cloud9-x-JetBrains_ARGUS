@@ -50,6 +50,8 @@ pub struct GamePath {
     pub first_lane_ms: Option<Millis>,
     /// Share of 2:00-14:00 the jungler spends in the enemy's half.
     pub enemy_jungle: f32,
+    /// Separate visits to enemy laners before 10:00.
+    pub contacts_before_10: usize,
     /// Jungler position every 5 s from 0:00 to 4:00.
     pub track: Vec<Coord>,
 }
@@ -194,6 +196,17 @@ pub fn analyze_game(g: TeamGame) -> GamePath {
         invaded,
         first_lane: first_lane.map(|f| f.0),
         first_lane_ms: first_lane.map(|f| f.1),
+        contacts_before_10: {
+            // A new visit needs 20 s without contact.
+            let (mut n, mut last) = (0, None::<Millis>);
+            for t in (camps + GANK_AFTER_MS..600_000.min(g.m.duration)).step_by(PATH_STEP_MS as usize) {
+                if contact(g, jg, t).is_some() {
+                    n += last.is_none_or(|l| t - l > 20_000) as usize;
+                    last = Some(t);
+                }
+            }
+            n
+        },
         enemy_jungle: {
             let t = resample(g.m, jg, 120_000, 840_000, PATH_STEP_MS);
             rate(t.iter().filter(|&&p| g.side.enemy_depth(p) > INVADE_DEPTH).count(), t.len())

@@ -76,11 +76,14 @@ pub struct Searcher<'a> {
     pub leaves: u64,
     /// Disable pruning (tests compare against plain minimax).
     pub prune: bool,
+    /// Give up (and say so in `aborted`) after this many nodes.
+    pub limit: u64,
+    pub aborted: bool,
 }
 
 impl<'a> Searcher<'a> {
     pub fn new(db: &'a ChampionDb, blue: &'a TeamContext, red: &'a TeamContext) -> Self {
-        Searcher { db, ctx: [blue, red], nodes: 0, leaves: 0, prune: true }
+        Searcher { db, ctx: [blue, red], nodes: 0, leaves: 0, prune: true, limit: u64::MAX, aborted: false }
     }
 
     fn team(&self, st: &DraftState, side: Side) -> f32 {
@@ -144,6 +147,10 @@ impl<'a> Searcher<'a> {
 
     fn minimax(&mut self, st: &DraftState, depth: u8, mut alpha: f32, mut beta: f32, beam: usize) -> (f32, Line) {
         self.nodes += 1;
+        self.aborted |= self.nodes > self.limit;
+        if self.aborted {
+            return (0.0, Line::EMPTY); // the caller throws the whole iteration away
+        }
         if depth == 0 || st.is_complete() {
             return (self.leaf(st), Line::EMPTY);
         }
@@ -175,9 +182,37 @@ impl<'a> Searcher<'a> {
     }
 }
 
+/// About one second in a browser. The widest settings would take 17 s, with the page frozen.
+pub const MAX_NODES: u64 = 250_000;
+/// Cheap at any width, so it is searched without looking at the clock.
+const SAFE_DEPTH: u8 = 3;
+
+/// The deepest search up to `cfg.depth` that fits into [`MAX_NODES`]; `depth` of the result says how deep that was.
 pub fn recommend(db: &ChampionDb, blue: &TeamContext, red: &TeamContext, st: &DraftState, cfg: SearchConfig) -> Option<SearchResult> {
+    let full = search(db, blue, red, st, cfg, MAX_NODES)?;
+    if let Some(r) = full {
+        return Some(r);
+    }
+    // Too much: go deeper step by step and keep the last complete result.
+    let mut best = search(db, blue, red, st, SearchConfig { depth: cfg.depth.min(SAFE_DEPTH), ..cfg }, u64::MAX)??;
+    let mut left = MAX_NODES.saturating_sub(best.nodes);
+    for depth in SAFE_DEPTH + 1..cfg.depth {
+        match search(db, blue, red, st, SearchConfig { depth, ..cfg }, left)? {
+            Some(r) => {
+                left = left.saturating_sub(r.nodes);
+                best = r;
+            }
+            None => break,
+        }
+    }
+    Some(best)
+}
+
+/// `None`: no move to make. `Some(None)`: more than `limit` nodes.
+fn search(db: &ChampionDb, blue: &TeamContext, red: &TeamContext, st: &DraftState, cfg: SearchConfig, limit: u64) -> Option<Option<SearchResult>> {
     let (side, action) = st.current()?;
     let mut s = Searcher::new(db, blue, red);
+    s.limit = limit;
     let roots = s.candidates(st, cfg.root_width.max(1) as usize);
     let sign = if side == Side::Blue { 1.0 } else { -1.0 };
     let mut recs = Vec::with_capacity(roots.len());
@@ -186,10 +221,13 @@ pub fn recommend(db: &ChampionDb, blue: &TeamContext, red: &TeamContext, st: &Dr
         child.apply_unchecked(c);
         // Full window per root move so every returned value is exact (not just a bound).
         let (v, line) = s.minimax(&child, cfg.depth.saturating_sub(1), f32::NEG_INFINITY, f32::INFINITY, cfg.beam.max(1) as usize);
+        if s.aborted {
+            return Some(None);
+        }
         recs.push(Recommendation { champ: c, value: v * sign, immediate, line: line.ids[..line.n].to_vec() });
     }
     recs.sort_by(|a, b| b.value.total_cmp(&a.value).then(b.immediate.total_cmp(&a.immediate)));
-    Some(SearchResult { side, action, recs, nodes: s.nodes, leaves: s.leaves, depth: cfg.depth })
+    Some(Some(SearchResult { side, action, recs, nodes: s.nodes, leaves: s.leaves, depth: cfg.depth }))
 }
 
 #[cfg(test)]
@@ -299,5 +337,23 @@ mod tests {
         };
         let (a, b) = (early_avg(&wary), early_avg(&neutral));
         assert!(a > b, "early avg with aggressive opponent {a} vs neutral {b}");
+    }
+
+    #[test]
+    fn the_widest_settings_stay_within_the_budget() {
+        let db = ChampionDb::builtin();
+        let c = TeamContext::default();
+        let mut st = DraftState::new([ChampSet::EMPTY; 2]);
+        for _ in 0..6 {
+            let first = recommend(&db, &c, &c, &st, SearchConfig { depth: 1, beam: 1, root_width: 1 }).unwrap().recs[0].champ;
+            st.apply(first).unwrap();
+        }
+        let wide = recommend(&db, &c, &c, &st, SearchConfig { depth: 8, beam: 16, root_width: 30 }).unwrap();
+        assert!(wide.depth >= 4 && wide.depth < 8, "{}", wide.depth);
+        assert!(wide.nodes <= MAX_NODES && wide.recs.len() == 30);
+        // What is returned is the exact result of the depth it names, and settings that fit are not cut.
+        let same = recommend(&db, &c, &c, &st, SearchConfig { depth: wide.depth, beam: 16, root_width: 30 }).unwrap();
+        assert!(same.recs.iter().zip(&wide.recs).all(|(a, b)| a.champ == b.champ && a.value == b.value));
+        assert_eq!(recommend(&db, &c, &c, &st, SearchConfig { depth: 8, beam: 4, root_width: 8 }).unwrap().depth, 8);
     }
 }

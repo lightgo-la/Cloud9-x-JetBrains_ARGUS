@@ -42,6 +42,7 @@ dependencies = [
  "argus-domain",
  "argus-grid",
  "argus-sim",
+ "argus-wasm",
  "draft-core",
  "macro-core",
  "serde",

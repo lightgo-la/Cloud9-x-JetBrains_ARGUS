@@ -226,6 +226,20 @@ impl Engine {
             formation: [t.split_131, t.split_14, t.grouped],
             early_aggression: t.early_aggression,
             ganks_reliable: t.ganks_reliable,
+            traits: (!p.vs_league.is_empty()).then(|| {
+                use macro_core::baseline::Trait;
+                let at = |code: Trait| p.vs_league.iter().find(|x| x.code == code).map(|x| scenario_core::Place { z: x.z, percentile: x.percentile }).unwrap_or(scenario_core::Place { z: 0.0, percentile: 0.5 });
+                scenario_core::Traits {
+                    topside_start: at(Trait::TopsideStart),
+                    enemy_jungle: at(Trait::EnemyJungle),
+                    early_kills: at(Trait::EarlyKills),
+                    objective_vision: at(Trait::ObjectiveVision),
+                    side_lanes: at(Trait::SideLanes),
+                    one_three_one: at(Trait::OneThreeOne),
+                    one_four: at(Trait::OneFour),
+                    grouped: at(Trait::Grouped),
+                }
+            }),
         };
         (o, Some(p.team), p.games)
     }
@@ -308,7 +322,7 @@ impl Engine {
                 let inp = scenario_core::SimInput { plan: it.plan, ..base.clone() };
                 let r = scenario_core::simulate(&inp);
                 let suggestions: Vec<_> = if req.sensitivity {
-                    scenario_core::sensitivity(&inp, (base.runs / 2).max(400)).into_iter().filter(|s| s.delta > 0.0).take(3).collect()
+                    scenario_core::sensitivity(&inp, (base.runs / 2).max(400)).into_iter().filter(|s| s.delta >= scenario_core::NOTICEABLE).take(3).collect()
                 } else {
                     Vec::new()
                 };

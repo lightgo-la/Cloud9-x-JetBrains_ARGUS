@@ -8,6 +8,8 @@
 // to server/.argus-local.json (git-ignored) on this computer. The server only listens on 127.0.0.1 and
 // only answers same-origin JSON requests, so other websites cannot spend the key.
 import http from "node:http";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import { readFile, stat, writeFile, rm } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
@@ -28,13 +30,14 @@ export const MODELS = {
   "claude-sonnet-5-5": { fallback: true },
   "claude-haiku-5-5": { fallback: false },
 };
-const DEFAULT_MODEL = MODELS[process.env.ARGUS_MODEL] ? process.env.ARGUS_MODEL : "claude-opus-5-5";
+const knownModel = (m) => typeof m === "string" && Object.hasOwn(MODELS, m);
+const DEFAULT_MODEL = knownModel(process.env.ARGUS_MODEL) ? process.env.ARGUS_MODEL : "claude-opus-5-5";
 const LOCAL_FILE = path.resolve(process.env.ARGUS_LOCAL_CONFIG ?? path.join(HERE, ".argus-local.json"));
 // Written by `argus import` from licensed data: served to this computer only, never part of web/.
 const LIBRARY = path.resolve(process.env.ARGUS_LIBRARY ?? path.join(os.homedir(), ".argus-lol", "library"));
 const MAX_BODY = 2 * 1024 * 1024; // a conversation replays every context it was asked about
 const MAX_CONTEXT = 200 * 1024;
-const MAX_MESSAGES = 40;
+const MAX_MESSAGES = 200; // the size of the body is the real limit
 const MAX_USER_CHARS = 8000;
 const TABS = new Set(["macro", "draft", "scenarios", "simulate"]);
 const LANGS = new Set(["en", "ko"]);
@@ -76,7 +79,7 @@ function loadLocal() {
   try {
     const j = JSON.parse(readFileSync(LOCAL_FILE, "utf8"));
     if (typeof j.api_key === "string" && validKey(j.api_key)) settings.apiKey = j.api_key;
-    if (MODELS[j.model]) settings.model = j.model;
+    if (knownModel(j.model)) settings.model = j.model;
     if (validBudget(j.budget_usd)) settings.budgetUsd = j.budget_usd;
     settings.remembered = true;
   } catch (e) {
@@ -156,7 +159,7 @@ function readBody(req) {
       if (size > MAX_BODY) {
         tooBig = true;
         chunks.length = 0;
-        reject(Object.assign(new Error("request body too large"), { status: 413 }));
+        reject(Object.assign(new Error("request body too large"), { status: 413, kind: "too_long" }));
         return;
       }
       chunks.push(c);
@@ -178,7 +181,7 @@ export function validateAssist(body) {
   if (!EFFORTS.has(effort)) return fail("effort must be low, medium or high");
   if (!context || typeof context !== "object" || Array.isArray(context)) return fail("context must be an object");
   if (JSON.stringify(context).length > MAX_CONTEXT) return fail("context too large");
-  if (!Array.isArray(messages) || messages.length === 0 || messages.length > MAX_MESSAGES) return fail(`messages must have 1-${MAX_MESSAGES} entries`);
+  if (!Array.isArray(messages) || messages.length === 0 || messages.length > MAX_MESSAGES) return { ...fail(`messages must have 1-${MAX_MESSAGES} entries`), ...(messages?.length > MAX_MESSAGES ? { kind: "too_long" } : {}) };
   for (let i = 0; i < messages.length; i++) {
     const m = messages[i];
     const want = i % 2 === 0 ? "user" : "assistant";
@@ -217,10 +220,10 @@ async function assist(req, res) {
   try {
     body = JSON.parse(await readBody(req));
   } catch (e) {
-    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON" });
+    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON", ...(e.kind ? { kind: e.kind } : {}) });
   }
   const v = validateAssist(body);
-  if (v.error) return sendJson(res, 400, { error: v.error });
+  if (v.error) return sendJson(res, 400, v);
   if (!client) return sendJson(res, 503, { error: `AI client unavailable: ${clientError}`, kind: "auth" });
   // Nothing to authenticate with: answer clearly instead of letting the SDK throw mid-stream.
   if (!credentialSource() && !process.env.ANTHROPIC_BASE_URL) return sendJson(res, 503, { error: NO_KEY, kind: "auth" });
@@ -317,7 +320,7 @@ async function scenarios(req, res) {
   try {
     body = JSON.parse(await readBody(req));
   } catch (e) {
-    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON" });
+    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON", ...(e.kind ? { kind: e.kind } : {}) });
   }
   const v = validateScenarioBody(body);
   if (v.error) return sendJson(res, 400, { error: v.error });
@@ -448,7 +451,7 @@ export function validateSettings(body) {
     else return fail("api_key must be 20-400 printable characters without spaces, or null to remove it");
   }
   if ("model" in body) {
-    if (!MODELS[body.model]) return fail(`model must be one of ${Object.keys(MODELS).join(", ")}`);
+    if (!knownModel(body.model)) return fail(`model must be one of ${Object.keys(MODELS).join(", ")}`);
     out.model = body.model;
   }
   if ("remember" in body) {
@@ -481,7 +484,7 @@ async function updateSettings(req, res) {
   try {
     body = JSON.parse(await readBody(req));
   } catch (e) {
-    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON" });
+    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON", ...(e.kind ? { kind: e.kind } : {}) });
   }
   const v = validateSettings(body);
   if (v.error) return sendJson(res, 400, { error: v.error });
@@ -574,6 +577,20 @@ async function library(req, res, rest) {
 
 // ------------------------------------------------------------------ static files
 
+const COMPRESSIBLE = new Set([".html", ".js", ".mjs", ".css", ".json", ".wasm", ".svg"]);
+const zip = promisify(gzip);
+const zipped = new Map(); // file -> { mtime, data }
+
+async function body(file, st, accept) {
+  const raw = () => readFile(file);
+  if (!COMPRESSIBLE.has(path.extname(file).toLowerCase()) || st.size < 1024 || !/\bgzip\b/.test(accept ?? "")) return { data: await raw() };
+  const hit = zipped.get(file);
+  if (hit?.mtime === st.mtimeMs) return { data: hit.data, encoding: "gzip" };
+  const data = await zip(await raw());
+  zipped.set(file, { mtime: st.mtimeMs, data });
+  return { data, encoding: "gzip" };
+}
+
 async function serveStatic(req, res) {
   let rel;
   try {
@@ -587,8 +604,12 @@ async function serveStatic(req, res) {
   try {
     const st = await stat(file);
     if (!st.isFile()) throw new Error("not a file");
-    const data = await readFile(file);
-    res.writeHead(200, { "content-type": MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream", "cache-control": "no-cache" });
+    const { data, encoding } = await body(file, st, req.headers["accept-encoding"]);
+    res.writeHead(200, {
+      "content-type": MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream", "cache-control": "no-cache", vary: "accept-encoding",
+      "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", // the rest of the policy is in index.html
+      ...(encoding ? { "content-encoding": encoding } : {}),
+    });
     res.end(req.method === "HEAD" ? undefined : data);
   } catch {
     sendJson(res, 404, { error: "not found" });
@@ -633,6 +654,11 @@ export const server = http.createServer(async (req, res) => {
 });
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  server.on("error", (e) => {
+    if (e.code !== "EADDRINUSE") throw e;
+    console.error(`Port ${PORT} is already in use: ARGUS may be running already (http://${HOST}:${PORT}). Otherwise choose another one, e.g. PORT=8766.`);
+    process.exit(1);
+  });
   server.listen(PORT, HOST, () => {
     const cred = credentialSource();
     console.log(`ARGUS on http://${HOST}:${PORT}  (model ${settings.model}; credentials: ${cred ?? "none found — enter an API key in Settings (⚙)"})`);

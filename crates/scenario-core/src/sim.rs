@@ -9,6 +9,15 @@
 //! What a plan does *not* decide — lane play, fights, mistakes — is most of a game. Its size, the snowball, the odds of
 //! objectives given a gold lead, the side bonus and the value of gold for winning are fitted to 1,697 professional games
 //! (GRID hackathon data, 2025-2026), so that plans are not made to look more decisive than they are.
+//!
+//! The size of the plan's own effects follows `argus-qa effects`, which looks for them in 3,092 professional team games:
+//! * start side, time and number of ganks, lane swaps: nothing measurable, so next to nothing here;
+//! * a control ward more before a dragon: +2.4 points of taking it at equal gold;
+//! * grouping goes with winning late, splitting 1-3-1 with losing: splitting needs a composition made for it;
+//! * level-1 invades and tempo have no usable sample: without a fitting composition they gain nothing.
+//!
+//! Plans therefore differ by what the two compositions are, and hardly by who the opponent is. Who the opponent is decides
+//! which plans are worth preparing (`suggest`), not how often the model says they win.
 
 use crate::plan::*;
 use serde::{Deserialize, Serialize};
@@ -87,6 +96,29 @@ pub struct Opponent {
     pub early_aggression: f32,
     /// False for low-resolution data: gank lanes are then treated as unknown (uniform).
     pub ganks_reliable: bool,
+    /// Where the team stands among professional teams, if that is known.
+    #[serde(default)]
+    pub traits: Option<Traits>,
+}
+
+/// A team's place on one trait among the teams of its season.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Place {
+    /// Distance from the average in standard deviations between teams, corrected for the number of games.
+    pub z: f32,
+    pub percentile: f32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct Traits {
+    pub topside_start: Place,
+    pub enemy_jungle: Place,
+    pub early_kills: Place,
+    pub objective_vision: Place,
+    pub side_lanes: Place,
+    pub one_three_one: Place,
+    pub one_four: Place,
+    pub grouped: Place,
 }
 
 impl Default for Opponent {
@@ -101,9 +133,20 @@ impl Default for Opponent {
             formation: [0.33, 0.33, 0.34],
             early_aggression: 0.4,
             ganks_reliable: true,
+            traits: None,
         }
     }
 }
+
+/// Smaller differences in the win estimate are noise of the simulation and of what it knows; nobody should change a plan for them.
+pub const NOTICEABLE: f32 = 0.015;
+
+/// Log-odds of an objective per ward (of any kind) more than the other team: 2.4 points per control ward, which are a third of all.
+const WARD_OBJECTIVE: f32 = 0.035;
+/// ... and of a gank per ward of the defenders. Not measurable in the data; kept small.
+const WARD_GANK: f32 = 0.06;
+/// Swapping lanes went with 190 gold less at 15:00 in 2025 (not significant); a strong top side can still make up for it.
+const SWAP_COST: f32 = 110.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct SimInput {
@@ -179,7 +222,7 @@ const S_END: usize = 40;
 /// Gold swing per five minutes that no plan explains (standard deviation), and the part of the lead that is added to it.
 /// Chosen so that an even match spreads, and is turned around, like real games (`even_games_spread_like_real_ones`);
 /// the modelled objectives and fights bring their own share of both.
-const DRIFT_SD: [f32; 7] = [400.0, 650.0, 1400.0, 2000.0, 2400.0, 3000.0, 3000.0];
+const DRIFT_SD: [f32; 7] = [335.0, 650.0, 1400.0, 2000.0, 2400.0, 3000.0, 3000.0];
 const SNOWBALL: [f32; 7] = [0.00, 0.30, 0.25, 0.15, -0.05, 0.00, 0.00];
 /// Gold lead that multiplies the odds of taking the next objective by e.
 const OBJECTIVE_GOLD: f32 = 2_300.0;
@@ -285,21 +328,23 @@ fn near(start: JungleStart, lane: GankLane) -> f32 {
 fn tempo_term(min: f32, us: &Comp, th: &Comp, tempo: Tempo) -> f32 {
     // Early-game champions win early fights and fall off late.
     let phase = if min < 15.0 { 1.0 } else if min < 25.0 { 0.3 } else { -0.5 };
+    // Playing for a phase pays only if the composition is stronger in it, and costs a little in the other.
+    let edge = (us.early() - th.early()).clamp(-1.5, 1.5);
     let plan = match tempo {
-        Tempo::Early if min < 15.0 => 0.25,
-        Tempo::Early if min >= 25.0 => -0.2,
-        Tempo::Scaling if min < 15.0 => -0.2,
-        Tempo::Scaling if min >= 25.0 => 0.25,
+        Tempo::Early if min < 15.0 => 0.3 * edge,
+        Tempo::Scaling if min >= 25.0 => -0.3 * edge,
+        Tempo::Early if min >= 25.0 => -0.1,
+        Tempo::Scaling if min < 15.0 => -0.1,
         _ => 0.0,
     };
-    0.35 * (us.early() - th.early()) * phase + plan
+    0.35 * edge * phase + plan
 }
 
 fn power(f: LateFormation, me: &Comp, opp: &Comp, opp_f: LateFormation) -> f32 {
     let base = match f {
         LateFormation::Grouped => 0.6 * me.fight() + 0.3 * me.clear(),
-        LateFormation::OneFour => 0.4 * me.fight() + 0.4 * me.splitter() + 0.2 * me.clear() + 0.2 * (2.5 - opp.clear()),
-        LateFormation::OneThreeOne => 0.7 * me.splitter() + 0.3 * me.clear() + 0.3 * (2.5 - opp.clear()) - 0.5 * (2.5 - me.splitter()).max(0.0),
+        LateFormation::OneFour => 0.4 * me.fight() + 0.4 * me.splitter() + 0.2 * me.clear() + 0.2 * (2.5 - opp.clear()) - 0.3,
+        LateFormation::OneThreeOne => 0.7 * me.splitter() + 0.3 * me.clear() + 0.3 * (2.5 - opp.clear()) - 0.5 * (2.5 - me.splitter()).max(0.0) - 0.5,
     };
     // A grouped team can force 5-v-3 fights on a split team that has no teamfight.
     let force = if f == LateFormation::Grouped && opp_f != LateFormation::Grouped { 0.3 * (me.fight() - 2.5) } else { 0.0 };
@@ -347,7 +392,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         if win { gain } else { -loss }
     };
     let mut l1 = match (p.level1, o.invade) {
-        (Level1::Invade, false) => fight(0.2, 0.25, 180.0, 160.0, &mut out),
+        (Level1::Invade, false) => fight(-0.1, 0.25, 170.0, 170.0, &mut out),
         (Level1::Invade, true) => fight(0.0, 0.40, 120.0, 120.0, &mut out),
         (Level1::Defend, true) => fight(0.9, 0.35, 200.0, 140.0, &mut out),
         (Level1::Defend, false) => -40.0, // waited for an invade that never came
@@ -373,7 +418,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
     let counter = p.jungle_focus == JungleFocus::CounterGank;
     if o.gank != GankLane::None {
         let n = near(p.jungle_start, o.gank);
-        let mut x = -0.4 + 0.5 * (th.early() - us.lane_survival(o.gank)) - 0.12 * (our_wards - 4.0) + 0.3 * (inp.opponent.early_aggression - 0.4);
+        let mut x = -0.4 + 0.5 * (th.early() - us.lane_survival(o.gank)) - WARD_GANK * (our_wards - 4.0) + 0.3 * (inp.opponent.early_aggression - 0.4);
         if counter {
             x -= 1.0 * n;
         }
@@ -391,24 +436,24 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         };
     }
     match p.jungle_focus {
-        JungleFocus::Farm => g2 += 120.0,
+        JungleFocus::Farm => g2 += 40.0,
         JungleFocus::CounterGank if o.gank == GankLane::None || near(p.jungle_start, o.gank) == 0.0 => g2 -= 120.0, // waited on the wrong side
         _ => {}
     }
     if p.first_gank != GankLane::None {
         let lane = p.first_gank;
         let timing = match p.gank_timing {
-            Timing::Early => 0.25,
+            Timing::Early => 0.05,
             Timing::Standard => 0.0,
             Timing::Late => -0.05,
         };
         let focus = match p.jungle_focus {
-            JungleFocus::Gank => 0.3,
-            JungleFocus::Farm => -0.2,
+            JungleFocus::Gank => 0.2,
+            JungleFocus::Farm => -0.1,
             JungleFocus::CounterGank => 0.0,
         };
         let their_jg = if o.gank == GankLane::None { near(o.start, lane) } else { 0.0 };
-        let x = -0.4 + 0.5 * (us.early() - th.lane_survival(lane)) - 0.12 * (o.wards - 4.0) + timing + focus - 0.6 * their_jg;
+        let x = -0.4 + 0.5 * (us.early() - th.lane_survival(lane)) - WARD_GANK * (o.wards - 4.0) + timing + focus - 0.6 * their_jg;
         let ok = u[S_OUR_GANK] < sig(x);
         out.our_gank = Some(ok);
         g2 += if ok {
@@ -425,8 +470,8 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
     // 3) Lane swap ------------------------------------------------------------
     let top = |c: &Comp| c.lane_survival(GankLane::Top);
     let ls = match (p.lane_swap, o.lane_swap) {
-        (true, false) => 120.0 * (2.8 - top(th)) + 60.0 * (top(us) - 2.5),
-        (false, true) => -(120.0 * (2.8 - top(us)) + 60.0 * (top(th) - 2.5)),
+        (true, false) => 120.0 * (2.8 - top(th)) + 60.0 * (top(us) - 2.5) - SWAP_COST,
+        (false, true) => -(120.0 * (2.8 - top(us)) + 60.0 * (top(th) - 2.5) - SWAP_COST),
         _ => 0.0,
     };
     gold += ls;
@@ -448,13 +493,17 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
 
     // 4) Early objectives ------------------------------------------------------
     let ward_cost = match p.vision {
-        Level3::Low => 40.0,
+        Level3::Low => 15.0,
         Level3::Medium => 0.0,
-        Level3::High => -60.0,
+        Level3::High => -25.0, // a control ward more costs 75 gold; some are placed anyway
     };
     let focus_bonus = |f: ObjectiveFocus, topside: bool| match (f, topside) {
-        (ObjectiveFocus::Dragon, false) | (ObjectiveFocus::TopSide, true) => 0.35,
-        (ObjectiveFocus::Dragon, true) | (ObjectiveFocus::TopSide, false) => -0.15,
+        // Being early on one side is being late on the other. There are more dragons, and the soul: the sizes are set so
+        // that in an even match neither side is better as such.
+        (ObjectiveFocus::Dragon, false) => 0.22,
+        (ObjectiveFocus::Dragon, true) => -0.42,
+        (ObjectiveFocus::TopSide, true) => 0.34,
+        (ObjectiveFocus::TopSide, false) => -0.22,
         _ => 0.0,
     };
     let early_objs: [(f32, bool, f32); 5] = [(6.0, false, 250.0), (8.5, true, 300.0), (11.5, false, 250.0), (15.5, true, 450.0), (17.0, false, 250.0)];
@@ -463,7 +512,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         pass(min, &mut gold, &mut at);
         let ours = focus_bonus(p.objective_focus, topside);
         let theirs = focus_bonus(o.focus, topside);
-        let x = gold / OBJECTIVE_GOLD + 0.45 * (us.fight() - th.fight()) + tempo_term(min, us, th, p.tempo) + 0.10 * (our_wards - o.wards) + ours - theirs + side(topside);
+        let x = gold / OBJECTIVE_GOLD + 0.45 * (us.fight() - th.fight()) + tempo_term(min, us, th, p.tempo) + WARD_OBJECTIVE * (our_wards - o.wards) + ours - theirs + side(topside);
         let win = u[S_OBJ + k] < sig(x);
         let mut d = if win { value } else { -value };
         if !win && ours < 0.0 {
@@ -503,7 +552,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         let r = u[S_LATE + k];
         let d = match ev {
             Ev::Dragon => {
-                let x = gold / OBJECTIVE_GOLD + 0.45 * (us.fight() - th.fight()) + tempo + 0.1 * (our_wards - o.wards) + focus_bonus(p.objective_focus, false) - focus_bonus(o.focus, false) + side(false);
+                let x = gold / OBJECTIVE_GOLD + 0.45 * (us.fight() - th.fight()) + tempo + WARD_OBJECTIVE * (our_wards - o.wards) + focus_bonus(p.objective_focus, false) - focus_bonus(o.focus, false) + side(false);
                 let win = r < sig(x);
                 out.dragons[if win { 0 } else { 1 }] += 1;
                 let mut d = if win { 250.0 } else { -250.0 };
@@ -517,7 +566,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
                 d
             }
             Ev::Baron => {
-                let x = gold / BARON_GOLD + 0.5 * (us.fight() - th.fight()) + tempo + 0.1 * (our_wards - o.wards) + focus_bonus(p.objective_focus, true) + soul;
+                let x = gold / BARON_GOLD + 0.5 * (us.fight() - th.fight()) + tempo + WARD_OBJECTIVE * (our_wards - o.wards) + soul;
                 let win = r < sig(x);
                 out.barons[if win { 0 } else { 1 }] += 1;
                 if win { 1200.0 } else { -1200.0 }
@@ -728,6 +777,24 @@ mod tests {
             report.push((format!("{} min: the leader wins {wins:.2} vs {real:.2}", MARKS[k]), (wins - real).abs() < 0.05));
         }
         assert!(report.iter().all(|r| r.1), "{report:#?}");
+    }
+
+    /// Found on real opponents: high vision, farming, an early tempo, a level-1 invade and a 1-3-1 used to be "best" against every
+    /// single team. A choice that is always right is a bias of the model, not advice.
+    #[test]
+    fn no_choice_is_a_free_lunch() {
+        let inp = SimInput { runs: 40_000, ..input(Plan::default()) };
+        let base = simulate(&inp).win_rate;
+        let report: Vec<String> = inp
+            .plan
+            .neighbours()
+            .into_iter()
+            .map(|(c, plan)| (simulate(&SimInput { plan, ..inp.clone() }).win_rate - base, c))
+            // Ganking at all is the exception: teams that do are 260 to 410 gold ahead at 15:00.
+            .filter(|(d, c)| *d > if c.field == "first_gank" { 0.03 } else { NOTICEABLE })
+            .map(|(d, c)| format!("{} = {}: {:+.1} points", c.field, c.value, 100.0 * d))
+            .collect();
+        assert!(report.is_empty(), "{report:#?}");
     }
 
     #[test]

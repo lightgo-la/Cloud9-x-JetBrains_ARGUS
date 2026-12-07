@@ -1,0 +1,186 @@
+// Step 2, Draft: the Fearless series, champion pool, recommendations and both compositions.
+import { $, A, adjText, champs, clearError, esc, fmt, matchup, pct, S, showError, stackBar } from "./core.js";
+import { t } from "./i18n.js";
+import { saveSeries, storedSeries } from "./store.js";
+
+export function applyTeams() {
+  const m = matchup();
+  setDraft(A.set_teams(m.us, m.them, $("d-link").checked));
+}
+
+/** Asks before work is thrown away that cannot be undone. */
+export const mayDiscard = (question) => !(S.draft?.step > 0 || (question === "new_confirm" && S.draft?.games.length)) || confirm(t(question));
+
+export function newSeries() {
+  try {
+    A.series_new($("d-mode").value, Number($("d-bo").value), $("d-side").value);
+    applyTeams();
+  } catch (e) { showError(e); }
+}
+
+export function setDraft(json) {
+  S.draft = JSON.parse(json);
+  S.recs = null;
+  if (S.saveDraft) saveSeries(A.series_save(), $("d-link").checked);
+  if (!S.draft.complete) {
+    try {
+      const t0 = performance.now();
+      S.recs = JSON.parse(A.recommend(Number($("d-depth").value), Number($("d-beam").value), Number($("d-width").value)));
+      S.recs.ms = performance.now() - t0;
+    } catch (e) { showError(e); }
+  }
+  renderDraft();
+  const cur = S.draft.current;
+  if (cur && !cur.us && $("d-auto").checked && S.recs?.recs.length) {
+    setTimeout(() => act(() => A.draft_apply(S.recs.recs[0].champ)), 350);
+  }
+}
+
+/** Continues the series of the last visit; false if there is none (or it no longer fits the champion table). */
+export function restoreSeries() {
+  const saved = storedSeries();
+  if (!saved) return false;
+  try {
+    const d = JSON.parse(A.series_restore(saved.series));
+    $("d-mode").value = d.mode;
+    $("d-bo").value = String(d.best_of);
+    $("d-side").value = d.us_side;
+    $("d-link").checked = saved.link !== false;
+    applyTeams();
+    return true;
+  } catch (e) {
+    console.warn("stored draft skipped:", e);
+    localStorage.setItem("argus.series.unreadable", saved.series); // the next move overwrites the stored one
+    return false;
+  }
+}
+
+export function act(fn) {
+  clearError();
+  try { setDraft(fn()); } catch (e) { showError(e); }
+}
+
+export const champName = (id) => champs[id]?.name ?? "?";
+
+function sideName(side) {
+  const us = S.draft.us_side === side;
+  const team = us ? S.draft.us_team : S.draft.them_team;
+  return `${t(side)}${team ? " · " + team : ""} (${t(us ? "us" : "them")})`;
+}
+
+export function renderDraft() {
+  const d = S.draft;
+  // Turn line.
+  if (d.current) {
+    const who = d.current.us ? t("our_turn") : t("their_turn");
+    $("d-turn").innerHTML = t("turn", { g: d.game, bo: d.best_of, s: d.step + 1, who: `<span class="who ${d.current.side}">${esc(who)}</span>`, act: t(d.current.action) });
+  } else {
+    $("d-turn").textContent = d.series_over ? `${t("turn_done", { g: d.game, bo: d.best_of })} · ${t("series_over")}` : t("turn_done", { g: d.game, bo: d.best_of });
+  }
+  // Pick/ban track.
+  for (const side of ["blue", "red"]) {
+    const steps = d.steps.map((s, i) => ({ ...s, i })).filter((s) => s.side === side);
+    const slot = (s) => `<div class="slot ${s.action} ${s.done ? "done" : ""} ${s.i === d.step ? "now" : ""}">
+        <span class="lbl">${s.action === "ban" ? "B" : "P"}${s.i + 1}</span><span class="name">${s.champ != null ? esc(champName(s.champ)) : s.done ? "—" : ""}</span></div>`;
+    $(`d-${side}`).innerHTML = `<h3>${esc(sideName(side))}</h3>${steps.filter((s) => s.action === "ban").map(slot).join("")}<div style="height:6px"></div>${steps.filter((s) => s.action === "pick").map(slot).join("")}`;
+  }
+  $("d-undo").disabled = !d.can_undo;
+  $("d-skip").disabled = !d.current || d.current.action !== "ban";
+  $("d-next").disabled = !d.complete || d.series_over;
+  // History.
+  $("d-history").innerHTML = d.games.length ? `<h2>${t("history")}</h2>` + d.games.map((g) => `<div class="history-game"><b>G${g.number}</b> (${t(g.us_side)}) ${t("us")}: ${g.us_picks.map(champName).join(", ")}<br>${t("them")}: ${g.them_picks.map(champName).join(", ")}</div>`).join("") : "";
+  renderPool();
+  renderRecs();
+  renderComp("blue");
+  renderComp("red");
+  $("d-adj").innerHTML = d.adjustments.length ? d.adjustments.map((a) => `<div class="note info">${esc(adjText(a))}</div>`).join("") : `<span class="muted">${t("adj_none")}</span>`;
+}
+
+export function renderPool() {
+  const d = S.draft;
+  const q = $("d-search").value.trim().toLowerCase();
+  const banned = new Set(d.banned);
+  const pBlue = new Set(d.picked.blue), pRed = new Set(d.picked.red);
+  const lockUs = new Set(d.locked.us), lockThem = new Set(d.locked.them);
+  const lockInfo = new Map(d.lock_info.map((l) => [l.champ, l]));
+  const rank = new Map((S.recs?.recs ?? []).map((r, i) => [r.champ, i + 1]));
+  const actingUs = d.current?.us;
+  const isPick = d.current?.action === "pick";
+  const html = champs.filter((c) => (S.role === "all" || c.roles.includes(S.role)) && (!q || c.name.toLowerCase().includes(q) || c.key.includes(q))).map((c) => {
+    let cls = "champ", why = "";
+    if (pBlue.has(c.id)) { cls += " off picked-blue"; why = t("picked"); }
+    else if (pRed.has(c.id)) { cls += " off picked-red"; why = t("picked"); }
+    else if (banned.has(c.id)) { cls += " off"; why = t("banned"); }
+    else {
+      const lu = lockUs.has(c.id), lt = lockThem.has(c.id);
+      const blocked = isPick ? (actingUs ? lu : lt) : lu && lt;
+      if (blocked || lu || lt) {
+        const li = lockInfo.get(c.id);
+        if (blocked) cls += " off";
+        why = li ? t("locked_by", { g: li.game, who: t(li.by_us ? "us" : "them") }) : t("locked");
+      }
+    }
+    if (rank.has(c.id)) cls += " rec";
+    return `<button class="${cls}" data-id="${c.id}" data-rank="${rank.get(c.id) ?? ""}" title="${esc(c.name)}${why ? " — " + esc(why) : ""}">
+      ${esc(c.name)}<div class="roles">${c.roles.map((r) => t(r)).join(" · ")}</div><span class="why">${esc(why)}</span></button>`;
+  }).join("");
+  $("d-pool").innerHTML = html;
+}
+
+function topAttrs(c) {
+  const names = { phys: t("ad"), magic: t("ap"), tank: t("g_tank"), cc: t("g_cc"), clear: t("g_clear"), side: t("g_side"), early: t("g_early") };
+  const keys = ["phys", "magic", "tank", "cc", "clear", "side", "early"];
+  return keys.map((k, i) => [k, c.attrs[i]]).filter(([, v]) => v >= 4).map(([k, v]) => `${names[k]} ${v}`).join(" · ");
+}
+
+function renderRecs() {
+  const r = S.recs;
+  if (!r) {
+    $("d-recs").innerHTML = "";
+    $("d-stats").textContent = "";
+    $("d-rec-for").textContent = "";
+    $("d-apply-top").disabled = true;
+    return;
+  }
+  $("d-apply-top").disabled = !r.recs.length;
+  $("d-rec-for").textContent = t("rec_for", { who: r.us ? t("our_turn") : t("their_turn"), act: t(r.action) });
+  const wanted = Math.min(8, Math.max(1, Number($("d-depth").value)));
+  $("d-stats").textContent = t("search_stats", { nodes: r.nodes.toLocaleString(), ms: fmt(r.ms, 2) }) + (r.depth < wanted ? ` · ${t("search_cut", { d: r.depth, w: wanted })}` : "");
+  // Early bans rarely reach a pick within the search depth: every value ties, so rank by the denied gain.
+  const flat = r.recs.every((x) => Math.abs(x.value - r.recs[0].value) < 1e-3);
+  const vals = r.recs.map((x) => (flat ? x.immediate : x.value));
+  const hi = Math.max(...vals), lo = Math.min(...vals);
+  $("d-recs").innerHTML = r.recs.map((x, i) => {
+    const c = champs[x.champ];
+    const v = flat ? x.immediate : x.value;
+    const w = hi > lo ? 25 + 75 * ((v - lo) / (hi - lo)) : 100;
+    const metric = (flat ? "" : `${t("value")} ${fmt(x.value)} · `) + t(r.is_ban ? "deny" : "gain", { v: `${x.immediate < 0 ? "−" : "+"}${fmt(Math.abs(x.immediate))}` });
+    const reply = x.line.slice(0, 3).map(champName).join(" → ");
+    return `<li data-id="${x.champ}" role="button" tabindex="0">
+      <div class="head"><b>${i + 1}. ${esc(c.name)}</b><span class="muted small">${esc(metric)}</span></div>
+      <div class="bar" style="width:${w}%"></div>
+      <div class="sub">${esc(c.roles.map((rr) => t(rr)).join(" · "))}${topAttrs(c) ? " — " + esc(topAttrs(c)) : ""}</div>
+      ${x.presence != null ? `<div class="sub">${esc(t("presence", { p: pct(x.presence) }))}</div>` : ""}
+      ${reply ? `<div class="sub">${t("reply")}: ${esc(reply)}</div>` : ""}</li>`;
+  }).join("");
+}
+
+export const warnText = (w) => t(`w_${w.code}`, { v: w.code === "ad_heavy" || w.code === "ap_heavy" || w.code.startsWith("vs_") ? pct(w.value) : fmt(w.value, 0) });
+
+function renderComp(side) {
+  const c = S.draft.comps[side];
+  const g = c.gauges;
+  const gauge = (k, v, raw) => `<div class="gauge"><span>${t(k)}</span><div class="track-bg"><div class="fill" style="width:${Math.round(v * 100)}%"></div></div><span class="val">${raw}</span></div>`;
+  const dmg = c.totals[0] + c.totals[1];
+  const ad = dmg ? c.totals[0] / dmg : 0;
+  const lv = { 1: "lvl_info", 2: "lvl_warn", 3: "lvl_crit" };
+  const roles = c.roles ? c.roles.map(([r, id]) => `${t(r)}: ${champName(id)}`).join(" · ") : "";
+  $(`d-comp-${side}`).className = `panel comp ${side}`;
+  $(`d-comp-${side}`).innerHTML = `
+    <h3>${esc(sideName(side))} — ${t("comp")} <span class="muted small">score ${fmt(c.score)}</span></h3>
+    ${dmg ? stackBar([{ label: t("ad"), v: ad, color: "var(--ad)" }, { label: t("ap"), v: 1 - ad, color: "var(--ap)" }]) : ""}
+    ${gauge("g_dmg", g.dmg, fmt(dmg, 0))}${gauge("g_tank", g.tank, fmt(c.totals[2], 0))}${gauge("g_cc", g.cc, fmt(c.totals[3], 0))}
+    ${gauge("g_clear", g.clear, fmt(c.totals[4], 0))}${gauge("g_side", g.side, fmt(g.side * 5, 1))}${gauge("g_early", g.early, fmt(g.early * 5, 1))}
+    ${roles ? `<div class="muted small" style="margin:6px 0">${esc(roles)}</div>` : ""}
+    ${c.warnings.map((w) => `<div class="warn l${w.level}"><span class="lv">${t(lv[w.level])}</span>${esc(warnText(w))}</div>`).join("")}`;
+}

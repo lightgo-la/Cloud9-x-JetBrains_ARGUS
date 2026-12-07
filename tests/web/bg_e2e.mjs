@@ -2,14 +2,15 @@
 // Drives the UI like a user: opens the dialog, puts real files into the file input, reloads.
 //
 //   python tests/web/make_bg_assets.py target/bg-assets  (test images: valid + invalid)
-//   python -m http.server 8765 -d web                    (in another shell)
-//   node tests/web/bg_e2e.mjs [assetsDir] [baseUrl]
+//   node tests/web/bg_e2e.mjs [assetsDir] [baseUrl]      (without a URL it starts its own server)
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { ROOT, checker, launchEdge } from "./cdp.mjs";
+import { ROOT, checker, launchEdge, startServer } from "./cdp.mjs";
 
 const ASSETS = path.resolve(process.argv[2] ?? path.join(ROOT, "target/bg-assets"));
-const BASE = process.argv[3] ?? "http://127.0.0.1:8765/";
+const APP_PORT = 18775;
+const BASE = process.argv[3] ?? `http://127.0.0.1:${APP_PORT}/`;
+const app = process.argv[3] ? null : await startServer(APP_PORT);
 const PORT = 9333;
 const C = checker();
 const check = C.check;
@@ -100,6 +101,7 @@ try {
   check("e2e run", false, e.message);
 } finally {
   browser?.close();
+  app?.kill();
 }
 console.log(C.failures ? `\n${C.failures} check(s) failed` : "\nall background e2e checks passed");
 process.exit(C.failures ? 1 : 0);

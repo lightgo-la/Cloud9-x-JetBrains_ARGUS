@@ -52,7 +52,7 @@ function bubble(tab, cls, html) {
 }
 
 function errorText(kind, data = {}) {
-  const key = { no_server: "as_err_no_server", auth: "as_err_auth", permission: "as_err_auth", budget: "as_err_budget", rate_limit: "as_err_rate", network: "as_err_network", bad_request: "as_err_bad", server: "as_err_server", refusal: "as_err_refusal", context: "as_err_context" }[kind] ?? "as_err_other";
+  const key = { no_server: "as_err_no_server", auth: "as_err_auth", permission: "as_err_auth", budget: "as_err_budget", rate_limit: "as_err_rate", network: "as_err_network", bad_request: "as_err_bad", server: "as_err_server", refusal: "as_err_refusal", context: "as_err_context", too_long: "as_err_long" }[kind] ?? "as_err_other";
   return t(key, { category: data.category ?? "—", message: data.message ?? "" });
 }
 

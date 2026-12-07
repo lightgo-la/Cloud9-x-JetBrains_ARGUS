@@ -93,12 +93,13 @@ pub struct Plan {
 }
 
 impl Default for Plan {
-    /// The "no special plan" baseline every scenario is compared with.
+    /// The "no special plan" baseline every scenario is compared with. It has an early gank because most professional
+    /// games do (63 % before 8:00); without one every plan would look good just for ganking at all.
     fn default() -> Self {
         Plan {
             jungle_start: JungleStart::Topside,
             level1: Level1::Standard,
-            first_gank: GankLane::None,
+            first_gank: GankLane::Mid,
             gank_timing: Timing::Standard,
             jungle_focus: JungleFocus::Farm,
             vision: Level3::Medium,
