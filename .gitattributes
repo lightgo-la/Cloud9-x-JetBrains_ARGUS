@@ -1,0 +1,2 @@
+# Shell scripts must keep LF endings, also in a Windows checkout used from WSL or a container.
+*.sh text eol=lf
