@@ -68,15 +68,23 @@ async function loadSamples() {
 
 async function loadFiles(files) {
   clearError();
-  if (S.synthetic) { A.clear_matches(); S.synthetic = false; }
-  let ms = 0;
+  // Try the files on a spare engine first: the loaded data is only touched once something is readable.
+  const readable = [], errors = [];
+  const trial = new Argus();
   for (const f of files) {
-    const text = await f.text();
-    const t0 = performance.now();
-    try { A.load_match(text); } catch (e) { showError(new Error(`${f.name}: ${e.message ?? e}`)); }
-    ms += performance.now() - t0;
+    try {
+      const text = await f.text();
+      trial.load_match(text);
+      readable.push(text);
+    } catch (e) { errors.push(`${f.name}: ${e.message ?? e}`); }
   }
-  S.parseMs = ms;
+  trial.free();
+  if (errors.length) showError(new Error(errors.join(" · ")));
+  if (!readable.length) return;
+  if (S.synthetic) { A.clear_matches(); S.synthetic = false; }
+  const t0 = performance.now();
+  for (const text of readable) A.load_match(text);
+  S.parseMs = performance.now() - t0;
   afterDataChange();
 }
 

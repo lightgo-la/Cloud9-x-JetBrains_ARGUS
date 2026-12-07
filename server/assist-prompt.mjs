@@ -1,9 +1,9 @@
-// System prompt for ARGUS Assist. The first block is static (so it caches); the second carries
-// the analysis that is on screen when the coach asks.
+// Prompt for ARGUS Assist. The system prompt is static; the analysis on screen travels in the user
+// turns, so a conversation only ever grows at the end (see userTurn).
 
 export const SYSTEM_PROMPT = `You are ARGUS Assist, an analyst inside ARGUS, a League of Legends coaching tool used by a professional team's staff.
 
-Each request carries the analysis currently on screen as JSON inside <argus_context>:
+The coaches' messages carry the analysis on screen as JSON inside <argus_context>. It is sent again only when the screen changed: the latest one is what they are looking at now, earlier ones are what they saw when they asked the earlier questions.
 - Macro Scouting tab: one team's profile — early jungle path clusters, first-gank lanes and timings, level-1 invade rate, wards placed in the minute before objectives spawn, lane swaps and the bot laner moving mid after 14:00, late-game formation shares (1-3-1 / 1-4 / grouped), a tendency vector, and the weights this scouting would apply in a draft.
 - Draft Board tab: the Fearless series and the current draft — picks, bans, locks from earlier games, composition reports with warnings, the engine's ranked recommendations with their expected reply lines, and the weights derived from scouting.
 - Scenarios tab: the matchup, the inputs the simulator would use, and the coaches' saved game-plan scenarios (each with a machine-readable plan).
@@ -21,16 +21,33 @@ Length: about 120-250 words (Korean: about 400-700 characters) unless the coache
 
 const LANG = { en: "English", ko: "Korean" };
 
+export const SYSTEM = [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }];
+
 /**
- * Cache layout: explicit breakpoints after the static prompt (shared by every tab) and after the
- * on-screen context (shared by every question about the same screen, in either language), so a new
- * question reuses them; the top-level automatic breakpoint on the request covers the conversation tail.
- * The language line comes last so switching EN/KO does not invalidate the cached context.
+ * The content blocks of a new question: the on-screen context (only if it differs from the last one in
+ * `history`), the question, and the reply language.
+ *
+ * A thinking block is valid only after the exact system prompt and messages that produced it, so
+ * nothing that was sent may change later: the browser stores these blocks and replays them as they are.
+ * Putting the context or the language into the system prompt would make the API reject follow-ups
+ * (HTTP 400) as soon as the coach makes a pick or switches EN/KO.
  */
-export function buildSystem(tab, context, lang) {
+export function userTurn({ tab, context, lang, question, history }) {
+  const ctx = `<argus_context tab="${tab}">\n${JSON.stringify(context)}\n</argus_context>`;
+  const previous = history.flatMap((m) => (m.role === "user" ? m.content : [])).findLast((b) => b.text.startsWith("<argus_context "));
   return [
-    { type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } },
-    { type: "text", text: `<argus_context tab="${tab}">\n${JSON.stringify(context)}\n</argus_context>`, cache_control: { type: "ephemeral" } },
+    ...(previous?.text === ctx ? [] : [{ type: "text", text: ctx }]),
+    { type: "text", text: question },
     { type: "text", text: `Reply in ${LANG[lang] ?? "English"}.` },
   ];
+}
+
+/**
+ * Cache layout: a breakpoint after the static prompt (shared by every tab) and one after a newly sent
+ * context (shared by every first question about the same screen, in either language); the top-level
+ * automatic breakpoint on the request covers the conversation tail. Cache markers are not part of
+ * what a thinking block is bound to, so they may move between requests.
+ */
+export function withContextBreakpoint(content) {
+  return content.map((b, i) => (i === 0 && content.length === 3 ? { ...b, cache_control: { type: "ephemeral" } } : b));
 }

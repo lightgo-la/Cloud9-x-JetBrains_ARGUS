@@ -106,7 +106,8 @@ async function ask(tab, text) {
   }
   c.lastContext = context;
   bubble(tab, "user", esc(text).replace(/\n/g, "<br>"));
-  c.history.push({ role: "user", content: text });
+  const turn = { role: "user", content: text };
+  c.history.push(turn);
   const out = bubble(tab, "ai pending", `<div class="wait"><span class="dots"></span><div class="think-now"></div><div class="slow" hidden></div></div><div class="body"></div><details class="think" hidden><summary></summary><div class="think-text"></div></details><div class="meta"></div>`);
   const body = out.querySelector(".body");
   const meta = out.querySelector(".meta");
@@ -185,7 +186,9 @@ async function ask(tab, text) {
         meta.insertAdjacentHTML("beforeend", `<span class="note">${esc(t("as_fallback", { from: data.from ?? "?", to: data.to ?? "?" }))}</span> `);
       } else if (event === "done") {
         finished = true;
-        c.history.push({ role: "assistant", content: data.content }); // raw blocks, replayed unchanged
+        // Both turns are kept exactly as sent and received: the API rejects an edited history.
+        turn.content = data.user_content;
+        c.history.push({ role: "assistant", content: data.content });
         paint();
         const u = data.usage ?? {};
         meta.insertAdjacentHTML("beforeend", `<span>${esc(data.model)} · ${esc(t("as_tokens", { i: u.input_tokens ?? 0, o: u.output_tokens ?? 0, c: u.cache_read_input_tokens ?? 0 }))}${u.cost_usd != null ? ` · <b class="cost">${esc(t("as_cost", { c: fmtUsd(u.cost_usd), s: fmtUsd(u.session_usd ?? 0) }))}</b>` : ""} · ${esc(t("as_elapsed", { s: Math.round((Date.now() - t0) / 1000) }))}</span>`);

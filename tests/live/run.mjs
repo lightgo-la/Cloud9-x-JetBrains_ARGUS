@@ -172,7 +172,7 @@ async function assistWorker(tab) {
     const qs = prompts[lang][tab];
     const q = qs[i % qs.length];
     const ctx = followUp ? prev.ctx : contexts[si][tab];
-    const messages = followUp ? [...prev.messages, { role: "assistant", content: prev.content }, { role: "user", content: FOLLOW[lang] }] : [{ role: "user", content: q.text }];
+    const messages = followUp ? [{ role: "user", content: prev.user_content }, { role: "assistant", content: prev.content }, { role: "user", content: FOLLOW[lang] }] : [{ role: "user", content: q.text }];
     const r = await sse("/api/assist", { tab, lang, effort, context: ctx, messages });
     if (r.http === 402) {
       stopped = true;
@@ -198,7 +198,7 @@ async function assistWorker(tab) {
     };
     out.push(rec);
     log(`[${tab} ${i + 1}/${RUNS}] ${rec.outcome} ${lang} ${effort}${followUp ? " follow-up" : ""} ${(r.ms / 1000).toFixed(1)}s ttft ${r.ttft ? (r.ttft / 1000).toFixed(1) : "-"}s $${rec.usage?.cost_usd ?? "-"} grounded ${Math.round(rec.grounding.rate * 100)}% ${rec.length.size} ${rec.length.unit}`);
-    if (done && !followUp) prev = { lang, ctx, messages, content: done.data.content };
+    if (done && !followUp) prev = { lang, ctx, user_content: done.data.user_content, content: done.data.content };
     else if (followUp) prev = null;
   }
   return out;

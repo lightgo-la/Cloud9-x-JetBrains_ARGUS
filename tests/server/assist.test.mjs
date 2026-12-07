@@ -7,6 +7,7 @@ import path from "node:path";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { startMock } from "./mock_anthropic.mjs";
+import { UsageMeter } from "../../server/pricing.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = 18765;
@@ -94,31 +95,53 @@ test("streams an answer and sends the documented request shape", async () => {
   assert.deepEqual(b.output_config, { effort: "medium" });
   assert.deepEqual(b.cache_control, { type: "ephemeral" });
   assert.equal(b.fallbacks, "default");
-  // Cache layout: static prompt and on-screen context each end with a breakpoint; the language line
-  // comes after them so EN/KO share the cached prefix.
-  assert.equal(b.system.length, 3);
+  // Cache layout: static prompt and on-screen context each end with a breakpoint; the question and the
+  // language line come after them so every first question about a screen shares the cached prefix.
+  assert.equal(b.system.length, 1);
   assert.match(b.system[0].text, /ARGUS Assist/);
   assert.match(b.system[0].text, /Length: about 120-250 words/);
   assert.deepEqual(b.system[0].cache_control, { type: "ephemeral" });
-  assert.match(b.system[1].text, /<argus_context tab="macro">/);
-  assert.ok(b.system[1].text.includes(JSON.stringify(ctx)));
-  assert.deepEqual(b.system[1].cache_control, { type: "ephemeral" });
-  assert.equal(b.system[2].text, "Reply in Korean.");
-  assert.equal(b.system[2].cache_control, undefined);
-  assert.deepEqual(b.messages, [{ role: "user", content: "상대 게임 플랜 요약" }]);
+  const blocks = [
+    { type: "text", text: `<argus_context tab="macro">\n${JSON.stringify(ctx)}\n</argus_context>` },
+    { type: "text", text: "상대 게임 플랜 요약" },
+    { type: "text", text: "Reply in Korean." },
+  ];
+  assert.deepEqual(b.messages, [{ role: "user", content: [{ ...blocks[0], cache_control: { type: "ephemeral" } }, blocks[1], blocks[2]] }]);
+  assert.deepEqual(done.user_content, blocks, "returned for replay, without the cache marker");
   assert.ok(!("betas" in b), "betas travel as a header, not in the body");
 });
 
 test("multi-turn replays the earlier assistant content blocks unchanged", async () => {
   const first = await sse(ask([{ role: "user", content: "q1" }]));
-  const content = first.events.at(-1).data.content;
+  const { content, user_content } = first.events.at(-1).data;
   const before = mock.requests.length;
-  const second = await sse(ask([{ role: "user", content: "q1" }, { role: "assistant", content }, { role: "user", content: "q2" }], { effort: "high" }));
+  const second = await sse(ask([{ role: "user", content: user_content }, { role: "assistant", content }, { role: "user", content: "q2" }], { effort: "high" }));
   assert.match(textOf(second.events), /messages received: 3/);
   const sent = mock.requests[before].body;
   assert.deepEqual(sent.messages[1].content, content, "thinking block (with signature) and text echoed as received");
   assert.ok(sent.messages[1].content[0].signature.startsWith("sig-"));
   assert.deepEqual(sent.output_config, { effort: "high" });
+});
+
+test("follow-ups stay valid after the screen or the language changed (append-only history)", async () => {
+  // The browser's bookkeeping: the sent user turn and the answer are replayed exactly as returned.
+  const history = [];
+  const turn = async (question, context, lang) => {
+    const before = mock.requests.length;
+    const r = await sse({ tab: "draft", lang, effort: "medium", context, messages: [...history, { role: "user", content: question }] });
+    const last = r.events.at(-1);
+    assert.equal(last?.event, "done", `${question}: ${JSON.stringify(last?.data ?? r.json)}`);
+    history.push({ role: "user", content: last.data.user_content ?? question }, { role: "assistant", content: last.data.content });
+    return { body: mock.requests[before].body, text: textOf(r.events) };
+  };
+  const a = await turn("q1", { team: "Red Lynx", step: 7 }, "en");
+  const b = await turn("q2", { team: "Team Azure", step: 8 }, "en"); // a pick was made, another team on screen
+  const c = await turn("q3", { team: "Team Azure", step: 8 }, "ko"); // only the language changed
+  assert.match(b.text, /team: \*\*Team Azure\*\*/, "the model sees the new screen");
+  assert.match(c.text, /language: Korean/);
+  for (const [x, y] of [[a, b], [b, c]]) assert.deepEqual(y.body.system, x.body.system, "the system prompt never changes in a conversation");
+  const sent = JSON.stringify(c.body.messages);
+  assert.equal(sent.split("<argus_context").length - 1, 2, "an unchanged screen is not sent again");
 });
 
 test("refusal is reported and carries no content for the history", async () => {
@@ -170,7 +193,9 @@ test("rejects cross-site, DNS-rebinding, non-JSON and oversized requests", async
     r.end(body);
   });
   assert.equal(rebind, 403);
-  assert.equal((await post(json, JSON.stringify({ ...ask([{ role: "user", content: "x" }]), context: { blob: "x".repeat(600 * 1024) } }))).status, 413);
+  const blob = (kb) => JSON.stringify({ ...ask([{ role: "user", content: "x" }]), context: { blob: "x".repeat(kb * 1024) } });
+  assert.equal((await post(json, blob(2100))).status, 413);
+  assert.equal((await post(json, blob(600))).status, 400, "one context is limited on its own");
   assert.equal((await fetch(`${BASE}/api/assist`)).status, 405);
 });
 
@@ -178,8 +203,13 @@ test("validates tabs, roles and sizes", async () => {
   const bad = async (b) => (await sse(b)).status;
   assert.equal(await bad(ask([{ role: "user", content: "x" }], { tab: "shop" })), 400);
   assert.equal(await bad(ask([{ role: "assistant", content: [{ type: "text", text: "x" }] }])), 400);
-  assert.equal(await bad(ask([{ role: "user", content: "x" }, { role: "assistant", content: "plain string" }, { role: "user", content: "y" }])), 400);
+  assert.equal(await bad(ask([{ role: "user", content: [{ type: "text", text: "x" }] }, { role: "assistant", content: "plain string" }, { role: "user", content: "y" }])), 400);
   assert.equal(await bad(ask([{ role: "user", content: "x" }, { role: "assistant", content: [{ type: "text", text: "a" }] }])), 400, "must end with user");
+  const answer = { role: "assistant", content: [{ type: "text", text: "a" }] };
+  for (const content of ["rebuilt from text", [], [{ type: "image", source: {} }], [{ type: "text", text: "" }]]) {
+    const r = await sse(ask([{ role: "user", content }, answer, { role: "user", content: "y" }]));
+    assert.deepEqual([r.status, /user_content/.test(r.json?.error)], [400, true], `earlier user turns must be replayed as returned: ${JSON.stringify(content)}`);
+  }
   assert.equal(await bad(ask([{ role: "user", content: "x".repeat(8001) }])), 400);
   assert.equal(await bad(ask([{ role: "user", content: "x" }], { effort: "max" })), 400);
   assert.equal(await bad(ask(Array.from({ length: 41 }, (_, i) => (i % 2 ? { role: "assistant", content: [{ type: "text", text: "a" }] } : { role: "user", content: "q" })))), 400);
@@ -349,6 +379,50 @@ test("budget: requests stop at the limit until it is raised or the counter is re
   for (const bad of [{ budget_usd: 0 }, { budget_usd: -1 }, { budget_usd: "5" }, { reset_spend: false }]) assert.equal((await postSettings(bad)).status, 400, JSON.stringify(bad));
   s = await (await postSettings({ budget_usd: null })).json();
   assert.equal(s.budget_usd, null);
+});
+
+test("budget: a stopped answer still counts (it is billed up to the stop)", async () => {
+  for (const [url, body] of [["/api/assist", ask([{ role: "user", content: "[[slow]] stop me" }])], ["/api/scenarios", scen({ intent: "[[slow]]" })]]) {
+    assert.equal((await postSettings({ reset_spend: true, budget_usd: 0.01 })).status, 200);
+    // Each stopped answer costs at least its input: 1200 tokens on Opus 5.5 = $0.0048, so three pass one cent.
+    for (let n = 1; n <= 3; n++) {
+      if (n === 3) await postSettings({ budget_usd: 1 }); // two may already have reached the limit
+      const ctl = new AbortController();
+      const res = await fetch(`${BASE}${url}`, { method: "POST", headers: json, body: JSON.stringify(body), signal: ctl.signal });
+      assert.equal(res.status, 200, `${url} #${n}`);
+      await res.body.getReader().read();
+      ctl.abort();
+      await new Promise((r) => setTimeout(r, 400));
+      assert.equal(mock.requests.at(-1).aborted, true, `${url}: upstream cut`);
+      const s = await getSettings();
+      assert.equal(s.spend_requests, n, `${url}: counted`);
+      assert.ok(s.spend_usd >= n * 0.0048 && s.spend_usd < n * 0.02, `${url}: $${s.spend_usd} after ${n}`);
+    }
+    await postSettings({ budget_usd: 0.01 });
+    assert.equal((await sse(ask([{ role: "user", content: "next" }]))).status, 402, `${url}: stopping does not get around the budget`);
+  }
+  await postSettings({ reset_spend: true, budget_usd: null });
+});
+
+test("a request the API rejected costs nothing", async () => {
+  await postSettings({ reset_spend: true });
+  await sse(ask([{ role: "user", content: "[[error429]]" }]));
+  const s = await getSettings();
+  assert.deepEqual([s.spend_usd, s.spend_requests], [0, 0]);
+});
+
+test("usage meter: estimates only until the API reports the real output", () => {
+  const m = new UsageMeter("claude-opus-5-5");
+  assert.equal(m.started, false);
+  m.add({ type: "message_start", message: { model: "claude-opus-5-5", usage: { input_tokens: 100, output_tokens: 1 } } });
+  m.add({ type: "content_block_delta", delta: { type: "text_delta", text: "abcdef" } });
+  m.add({ type: "content_block_delta", delta: { type: "thinking_delta", thinking: "한국어" } });
+  m.add({ type: "content_block_delta", delta: { type: "signature_delta", signature: "x".repeat(900) } });
+  assert.deepEqual(m.partial(), { input_tokens: 100, output_tokens: 5 });
+  m.add({ type: "content_block_start", content_block: { type: "fallback", to: { model: "claude-opus-5" } } });
+  assert.equal(m.model, "claude-opus-5", "priced as the model that answers");
+  m.add({ type: "message_delta", usage: { output_tokens: 3, input_tokens: null } });
+  assert.deepEqual(m.partial(), { input_tokens: 100, output_tokens: 3 });
 });
 
 test("scenarios stream one by one before the final validated list", async () => {

@@ -6,13 +6,23 @@
 //   [[error429]] HTTP 429 rate_limit_error (x-should-retry: false, so the SDK does not retry)
 //   [[error401]] HTTP 401 authentication_error
 //   [[fallback]] a pre-output fallback block, then text
-//   [[slow]]     text deltas 150 ms apart (for abort tests)
+//   [[slow]]     text deltas 150 ms apart (for abort tests; scenarios too)
 //   otherwise    an empty-text thinking block, then a Markdown echo of what was received
+//
+// Like the real API on accounts created since 2026-08-31, a replayed thinking block is accepted only
+// after the exact `system` + messages that produced it; an edited history is answered with a 400.
 import http from "node:http";
+
+/** What a thinking block is bound to: system and earlier messages, without cache markers and thinking. */
+function prefixOf(body, count) {
+  const blocks = (c) => (typeof c === "string" ? [{ type: "text", text: c }] : c).filter((b) => b.type !== "thinking").map(({ cache_control, ...b }) => b);
+  return JSON.stringify([blocks(body.system ?? []), body.messages.slice(0, count).map((m) => [m.role, blocks(m.content)])]);
+}
 
 export function startMock(port = 0) {
   const requests = [];
   const modelRequests = [];
+  const bound = new Map(); // thinking signature -> the prefix it was produced after
   const flags = { rejectStructured: false }; // set by tests: answer output_config.format with a 400
   const server = http.createServer((req, res) => {
     const model = /^\/v1\/models\/([\w.-]+)/.exec(req.url);
@@ -57,6 +67,14 @@ export function startMock(port = 0) {
         res.writeHead(status, { "content-type": "application/json", "x-should-retry": "false", "request-id": "req_mock" });
         res.end(JSON.stringify({ type: "error", error: { type, message: `mock ${type}` } }));
       };
+      for (const [i, m] of body.messages.entries()) {
+        for (const [k, b] of (Array.isArray(m.content) ? m.content : []).entries()) {
+          if (b.type !== "thinking" || !bound.has(b.signature) || bound.get(b.signature) === prefixOf(body, i)) continue;
+          res.writeHead(400, { "content-type": "application/json", "x-should-retry": "false" });
+          res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: `messages.${i}.content.${k}: Invalid \`signature\` in \`thinking\` block. The block is bound to a different conversation.` } }));
+          return;
+        }
+      }
       if (text.includes("[[error429]]")) return errJson(429, "rate_limit_error");
       if (text.includes("[[error401]]")) return errJson(401, "authentication_error");
 
@@ -79,11 +97,15 @@ export function startMock(port = 0) {
         ev("content_block_delta", { index, delta: { type: "thinking_delta", thinking: "Weighing the scouting numbers. " } });
         ev("content_block_delta", { index, delta: { type: "thinking_delta", thinking: "Checking sample sizes." } });
       }
-      ev("content_block_delta", { index, delta: { type: "signature_delta", signature: `sig-${requests.length}` } });
+      const signature = `sig-${requests.length}`;
+      bound.set(signature, prefixOf(body, body.messages.length));
+      ev("content_block_delta", { index, delta: { type: "signature_delta", signature } });
       ev("content_block_stop", { index });
       index++;
 
-      const ctx = (body.system ?? []).slice(1).map((b) => b.text).join(" "); // context + language line
+      // Scenarios carry context + language in `system`, Assist in the user turns: the latest context counts.
+      const screen = body.messages.flatMap((m) => (m.role === "user" && Array.isArray(m.content) ? m.content : [])).findLast((b) => b.text.startsWith("<argus_context "));
+      const ctx = [...(body.system ?? []).slice(1), ...(screen ? [screen] : []), { text }].map((b) => b.text).join(" ");
       if (body.output_config?.format?.type === "json_schema") {
         // Structured output: a schema-shaped scenario list (or broken JSON on request).
         const n = Number(/Generate (\d) distinct/.exec(text)?.[1] ?? 3);
@@ -104,7 +126,11 @@ export function startMock(port = 0) {
         let json = JSON.stringify({ scenarios: scen });
         if (text.includes("[[badjson]]")) json = json.slice(0, -5);
         ev("content_block_start", { index, content_block: { type: "text", text: "" } });
-        for (const c of json.match(/[\s\S]{1,200}/g)) ev("content_block_delta", { index, delta: { type: "text_delta", text: c } });
+        for (const c of json.match(/[\s\S]{1,200}/g)) {
+          if (res.destroyed) return;
+          ev("content_block_delta", { index, delta: { type: "text_delta", text: c } });
+          if (text.includes("[[slow]]")) await new Promise((r) => setTimeout(r, 150));
+        }
         ev("content_block_stop", { index });
         ev("message_delta", { delta: { stop_reason: text.includes("[[truncate]]") ? "max_tokens" : "end_turn", stop_sequence: null }, usage: { output_tokens: 900 } });
         ev("message_stop", {});

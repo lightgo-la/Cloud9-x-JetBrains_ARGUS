@@ -14,9 +14,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic, { CredentialsError } from "@anthropic-ai/sdk";
-import { buildSystem } from "./assist-prompt.mjs";
+import { SYSTEM, userTurn, withContextBreakpoint } from "./assist-prompt.mjs";
 import { SCENARIO_SCHEMA, scenarioRequest, validateScenarios } from "./scenario-prompt.mjs";
-import { costUsd, ScenarioStream } from "./pricing.mjs";
+import { costUsd, ScenarioStream, UsageMeter } from "./pricing.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(process.env.ARGUS_WEB_ROOT ?? path.join(HERE, "..", "web"));
@@ -30,7 +30,7 @@ export const MODELS = {
 };
 const DEFAULT_MODEL = MODELS[process.env.ARGUS_MODEL] ? process.env.ARGUS_MODEL : "claude-opus-5-5";
 const LOCAL_FILE = path.resolve(process.env.ARGUS_LOCAL_CONFIG ?? path.join(HERE, ".argus-local.json"));
-const MAX_BODY = 512 * 1024;
+const MAX_BODY = 2 * 1024 * 1024; // a conversation replays every context it was asked about
 const MAX_CONTEXT = 200 * 1024;
 const MAX_MESSAGES = 40;
 const MAX_USER_CHARS = 8000;
@@ -61,6 +61,10 @@ function record(usage, model) {
   spend.usd = Math.round((spend.usd + c) * 1e5) / 1e5;
   spend.requests++;
   return c;
+}
+/** A stream that was stopped or broke off is billed for what it produced: count it, or Stop would bypass the budget. */
+function recordUnfinished(meter) {
+  if (!meter.settled && meter.started) record(meter.partial(), meter.model);
 }
 const overBudget = () => settings.budgetUsd != null && spend.usd >= settings.budgetUsd;
 const budgetError = () => ({ error: `session AI budget of $${settings.budgetUsd} reached ($${spend.usd.toFixed(2)} spent) — raise it or reset the counter in Settings`, kind: "budget" });
@@ -160,8 +164,9 @@ function readBody(req) {
   });
 }
 
-/** Validates the browser's request. Assistant turns carry the raw content blocks returned earlier
- *  (thinking blocks included) and are forwarded unchanged, as multi-turn requires. */
+/** Validates the browser's request. The last message is the new question (a string). Earlier turns carry
+ *  the content blocks returned with each answer — `user_content` and `content`, thinking blocks
+ *  included — and are forwarded unchanged, as multi-turn requires. */
 export function validateAssist(body) {
   const fail = (m) => ({ error: m });
   if (!body || typeof body !== "object") return fail("body must be a JSON object");
@@ -176,14 +181,17 @@ export function validateAssist(body) {
     const m = messages[i];
     const want = i % 2 === 0 ? "user" : "assistant";
     if (!m || m.role !== want) return fail(`message ${i} must have role '${want}'`);
-    if (want === "user") {
+    if (want === "user" && i < messages.length - 1) {
+      if (!Array.isArray(m.content) || m.content.length < 1 || m.content.length > 3 || m.content.some((b) => b?.type !== "text" || typeof b.text !== "string" || !b.text || b.text.length > MAX_CONTEXT + 200)) return fail(`message ${i}: earlier user content must be the user_content returned earlier`);
+    } else if (want === "user") {
       if (typeof m.content !== "string" || !m.content.trim() || m.content.length > MAX_USER_CHARS) return fail(`message ${i}: user content must be 1-${MAX_USER_CHARS} characters`);
     } else if (!Array.isArray(m.content) || m.content.length === 0 || m.content.some((b) => !b || typeof b.type !== "string")) {
       return fail(`message ${i}: assistant content must be the content blocks returned earlier`);
     }
   }
   if (messages.at(-1).role !== "user") return fail("last message must be from the user");
-  return { tab, lang, effort, context, messages: messages.map((m) => ({ role: m.role, content: m.content })) };
+  const history = messages.slice(0, -1).map((m) => ({ role: m.role, content: m.role === "user" ? m.content.map((b) => ({ type: "text", text: b.text })) : m.content }));
+  return { tab, lang, effort, context, history, question: messages.at(-1).content };
 }
 
 function errorKind(e) {
@@ -223,6 +231,8 @@ async function assist(req, res) {
   res.on("close", () => {
     if (!finished) stream?.abort(); // browser pressed Stop or left: stop generating (and billing)
   });
+  const meter = new UsageMeter(settings.model);
+  const userContent = userTurn(v);
 
   try {
     stream = client.beta.messages.stream({
@@ -231,11 +241,12 @@ async function assist(req, res) {
       thinking: { type: "adaptive", display: "summarized" }, // summaries are shown while the coach waits
       output_config: { effort: v.effort },
       cache_control: { type: "ephemeral" }, // conversation tail; system + context carry explicit breakpoints
-      system: buildSystem(v.tab, v.context, v.lang),
-      messages: v.messages,
+      system: SYSTEM,
+      messages: [...v.history, { role: "user", content: withContextBreakpoint(userContent) }],
     });
     let thinkingAnnounced = false;
     for await (const event of stream) {
+      meter.add(event);
       if (event.type === "content_block_start") {
         const b = event.content_block;
         if (b.type === "thinking" && !thinkingAnnounced) {
@@ -258,13 +269,15 @@ async function assist(req, res) {
       cache_creation_input_tokens: final.usage?.cache_creation_input_tokens ?? 0,
     };
     usage.cost_usd = record(usage, final.model);
+    meter.settled = true;
     usage.session_usd = spend.usd;
     if (final.stop_reason === "refusal") {
       // The whole fallback chain declined: the partial answer must not enter the history.
       send("refusal", { category: final.stop_details?.category ?? null, model: final.model, usage });
     } else {
-      // Raw content (thinking blocks, fallback markers) is returned so the browser can replay it unchanged.
-      send("done", { stop_reason: final.stop_reason, model: final.model, usage, content: final.content });
+      // Both sides of the turn are returned raw (context, thinking blocks, fallback markers) so the
+      // browser can replay them unchanged.
+      send("done", { stop_reason: final.stop_reason, model: final.model, usage, user_content: userContent, content: final.content });
     }
   } catch (e) {
     if (!(e instanceof Anthropic.APIUserAbortError)) {
@@ -275,6 +288,7 @@ async function assist(req, res) {
     }
   } finally {
     finished = true;
+    recordUnfinished(meter);
     res.end();
   }
 }
@@ -316,6 +330,7 @@ async function scenarios(req, res) {
   res.on("close", () => {
     if (!finished) stream?.abort();
   });
+  const meter = new UsageMeter(settings.model);
   try {
     const { system, messages } = scenarioRequest(v);
     stream = client.beta.messages.stream({
@@ -331,6 +346,7 @@ async function scenarios(req, res) {
     let index = 0;
     const partial = new ScenarioStream(); // each scenario is sent as soon as its JSON object closes
     for await (const event of stream) {
+      meter.add(event);
       if (event.type === "content_block_start" && event.content_block.type === "thinking") send("status", { phase: "thinking" });
       else if (event.type === "content_block_start" && event.content_block.type === "fallback") {
         // Output restarts on the fallback model: drop what was streamed so far.
@@ -365,6 +381,7 @@ async function scenarios(req, res) {
       cache_creation_input_tokens: final.usage?.cache_creation_input_tokens ?? 0,
     };
     usage.cost_usd = record(usage, final.model);
+    meter.settled = true;
     usage.session_usd = spend.usd;
     if (final.stop_reason === "refusal") {
       send("refusal", { category: final.stop_details?.category ?? null, model: final.model, usage });
@@ -396,6 +413,7 @@ async function scenarios(req, res) {
     }
   } finally {
     finished = true;
+    recordUnfinished(meter);
     res.end();
   }
 }

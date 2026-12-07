@@ -10,6 +10,7 @@ const mock = await startMock();
 const app = await startServer(APP_PORT, { ANTHROPIC_API_KEY: "test-key", ANTHROPIC_BASE_URL: `http://127.0.0.1:${mock.port}` });
 const nokey = await startServer(NOKEY_PORT, {});
 const lastAi = (tab) => `[...document.querySelectorAll("#assist-msgs-${tab} .msg.ai")].at(-1)`;
+const contextOf = (req, tab) => JSON.parse(new RegExp(`<argus_context tab="${tab}">\\n(.*)\\n</argus_context>`, "s").exec(req.messages.at(-1).content[0].text)[1]);
 const waitAnswer = (tab, n) => browser.until(`document.querySelectorAll("#assist-msgs-${tab} .msg.ai").length >= ${n} && !${lastAi(tab)}.classList.contains("pending") && !window.__argus.assist.conv.${tab}.busy`);
 let browser;
 
@@ -34,19 +35,27 @@ try {
   check("answer streamed and rendered as Markdown", /<h5>Mock answer \(macro\)<\/h5>/.test(html) && /<table>/.test(html) && html.includes(`<strong>${team}</strong>`), html.slice(0, 120));
   check("usage line shown", /in 1200 · out 87/.test(await ev(`${lastAi("macro")}.querySelector(".meta").textContent`)));
   const req1 = mock.requests[n0].body;
-  const ctx1 = JSON.parse(/<argus_context tab="macro">\n(.*)\n<\/argus_context>/s.exec(req1.system[1].text)[1]);
+  const ctx1 = contextOf(req1, "macro");
   check("macro context carries the profile on screen", ctx1.team === team && ctx1.games > 0 && ctx1.jungle.per_game.length === ctx1.games && typeof ctx1.tendency.early_aggression === "number" && ctx1.data_note.includes("synthetic"));
   check("macro context omits raw tracks", !JSON.stringify(ctx1).includes('"track"'));
-  check("quick action prompt sent as the user turn", req1.messages.length === 1 && /game plan/i.test(req1.messages[0].content));
+  check("quick action prompt sent as the user turn", req1.messages.length === 1 && /game plan/i.test(req1.messages[0].content[1].text));
   check("context preview shows what was sent", (await ev(`document.getElementById("assist-ctx").textContent`)).includes(`"team": "${team}"`));
 
   // Follow-up via the textarea + Enter: history replays the raw assistant blocks.
   await ev(`(() => { const i = document.getElementById("assist-input"); i.value = "And what about their bot lane?"; i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); return true })()`);
   await waitAnswer("macro", 2);
   const req2 = mock.requests.at(-1).body;
-  check("follow-up sends 3 messages", req2.messages.length === 3 && req2.messages[2].content === "And what about their bot lane?");
+  check("follow-up sends 3 messages", req2.messages.length === 3 && req2.messages[2].content[0].text === "And what about their bot lane?");
   check("previous answer replayed unchanged (thinking signature kept)", req2.messages[1].content[0].type === "thinking" && req2.messages[1].content[0].signature === `sig-${n0 + 1}` && req2.messages[1].content[1].type === "text");
   await shot("assist-macro.png");
+
+  // The coach looks at the other team, then asks on: the mock rejects an edited history like the real API.
+  await ev(`document.querySelector('#m-who button[data-value="us"]').click(); true`);
+  const other = await ev(`window.__argus.S.team`);
+  await ev(`(() => { const i = document.getElementById("assist-input"); i.value = "And us?"; document.getElementById("assist-form").requestSubmit(); return true })()`);
+  await waitAnswer("macro", 3);
+  check("follow-up after the screen changed is answered about the new screen", other !== team && !(await ev(`${lastAi("macro")}.classList.contains("error")`)) && (await ev(`${lastAi("macro")}.textContent`)).includes(`team: ${other}`), await ev(`${lastAi("macro")}.textContent.slice(0, 160)`));
+  await ev(`document.querySelector('#m-who button[data-value="them"]').click(); true`);
 
   // Draft tab: separate conversation, draft context with the engine's recommendations.
   await ev(`document.querySelector('.tabs [data-tab="draft"]').click(); true`);
@@ -62,7 +71,7 @@ try {
   const dhtml = await ev(`${lastAi("draft")}.querySelector(".body").textContent`);
   check("draft answer used the top recommendation from context", dhtml.includes(`top recommendation: ${top}`), `${top} / ${dhtml.slice(0, 80)}`);
   const dreq = mock.requests.at(-1).body;
-  const dctx = JSON.parse(/<argus_context tab="draft">\n(.*)\n<\/argus_context>/s.exec(dreq.system[1].text)[1]);
+  const dctx = contextOf(dreq, "draft");
   check("draft context: names not ids, 7 steps, both comps", dctx.sequence.length === 7 && typeof dctx.sequence[0].champion === "string" && dctx.compositions.blue.score != null && dctx.recommendations.value_meaning.includes("not a win probability"));
   check("draft conversation starts fresh", dreq.messages.length === 1);
   await shot("assist-draft.png");
@@ -90,7 +99,7 @@ try {
   await ev(`document.querySelector('#assist-quick [data-q="threats"]').click(); true`);
   await waitAnswer("draft", 4);
   const kreq = mock.requests.at(-1).body;
-  check("Korean reply requested with chosen depth", kreq.system[2].text === "Reply in Korean." && kreq.output_config.effort === "high" && /위협/.test(kreq.messages.at(-1).content));
+  check("Korean reply requested with chosen depth", kreq.messages.at(-1).content.at(-1).text === "Reply in Korean." && kreq.output_config.effort === "high" && /위협/.test(kreq.messages.at(-1).content.at(-2).text));
   await shot("assist-draft-ko.png");
   await ev(`document.getElementById("lang").click(); true`);
 
