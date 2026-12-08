@@ -1,6 +1,11 @@
 // Schematic Summoner's Rift renderer (no game art). Riot coordinates: blue base
 // bottom-left (0,0), red base top-right (15000,15000).
 
+import { getLang, t } from "./i18n.js";
+
+/** Camps and objectives come from the engine in English: `enemy Raptors › Blue`. */
+export const campText = (names) => names.split(" › ").map((n) => (n.startsWith("enemy ") ? t("camp_enemy", { c: t(`camp_${n.slice(6)}`) }) : t(`camp_${n}`))).join(" › ");
+
 export const MAP = 15000;
 export const GRID = 64;
 
@@ -147,7 +152,7 @@ export class Minimap {
         g.beginPath();
         g.arc(px, py, Math.max(3, this.w / 160), 0, Math.PI * 2);
         g.fill();
-        label(name, px, py - 10.5 * this.k, side ? "#d9a3a3" : "#a3c0e2");
+        label(campText(name), px, py - 10.5 * this.k, side ? "#d9a3a3" : "#a3c0e2");
       }
     }
     for (const [name, x, y] of [["Dragon", 9866, 4414], ["Baron", 5007, 10471]]) {
@@ -157,16 +162,17 @@ export class Minimap {
       g.beginPath();
       g.arc(px, py, 600 * u, 0, Math.PI * 2);
       g.stroke();
-      label(name, px, py + 600 * u + 14 * this.k, "#c9c9c9");
+      label(campText(name), px, py + 600 * u + 14 * this.k, "#c9c9c9");
     }
     this.base = b;
     this.labels = names;
     this.builtFor = this.k;
+    this.builtIn = getLang();
   }
 
   // heat: Float32Array view over Wasm memory (length GRID*GRID, row 0 = top).
   render({ heat = null, peak = 0, ramp = RAMP_BLUE, tracks = [], wards = [], rings = [], players = [] } = {}) {
-    if (!this.base || this.base.width !== this.w || this.builtFor !== this.k) this.buildBase();
+    if (!this.base || this.base.width !== this.w || this.builtFor !== this.k || this.builtIn !== getLang()) this.buildBase();
     const g = this.ctx;
     g.drawImage(this.base, 0, 0);
     if (heat && peak > 0) {

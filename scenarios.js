@@ -80,7 +80,7 @@ export function texts(s) {
   const evidence = (s.evidence ?? []).map((e) => {
     // "more:grouped" / "less:grouped": the opponent compared with all professional teams.
     const league = /^(more|less):(\w+)$/.exec(e.code);
-    if (league) return t(`ev_${league[1]}`, { trait: t(`tr_${league[2]}`), pct: pct(e.value) });
+    if (league) return t(`ev_${league[1]}`, { trait: t(`tr_${league[2]}`), pct: pct(Math.min(0.99, e.value)) });
     if (e.change) return t("ev_tuned", { field: t(`f_${e.change.field}`), value: valueLabel(e.change.field, e.change.value), d: pp(e.value) });
     // Differences between the two compositions are said in words: which way, and how much of the five points of the ratings.
     const edge = /_edge$/.test(e.code) ? (Math.abs(e.value) < 0.15 ? "_even" : e.value > 0 ? "_up" : "_down") : "";
