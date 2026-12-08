@@ -9,9 +9,18 @@ pub struct Tally {
     pub runs: u64,
     pub fails: u64,
     pub examples: Vec<String>,
+    /// Share that has to hold. 1 for rules; less for readings of positions, which cannot always be right.
+    pub target: f64,
 }
 
 impl Tally {
+    /// Measured for the record only.
+    pub fn info(&self) -> bool {
+        self.name.contains("informational")
+    }
+    pub fn ok(&self) -> bool {
+        self.fails == 0 || self.rate() >= self.target
+    }
     pub fn rate(&self) -> f64 {
         if self.runs == 0 { 1.0 } else { 1.0 - self.fails as f64 / self.runs as f64 }
     }
@@ -24,10 +33,15 @@ pub struct Book {
 
 impl Book {
     pub fn check(&mut self, name: &str, ok: bool, detail: impl FnOnce() -> String) {
+        self.gate(name, 1.0, ok, detail);
+    }
+
+    /// A check that has to hold in the share `target` of all cases.
+    pub fn gate(&mut self, name: &str, target: f64, ok: bool, detail: impl FnOnce() -> String) {
         let t = match self.tallies.iter().position(|t| t.name == name) {
             Some(i) => &mut self.tallies[i],
             None => {
-                self.tallies.push(Tally { name: name.to_string(), ..Default::default() });
+                self.tallies.push(Tally { name: name.to_string(), target, ..Default::default() });
                 self.tallies.last_mut().unwrap()
             }
         };
@@ -40,15 +54,17 @@ impl Book {
         }
     }
 
+    /// Checks that missed their target (informational ones never do).
     pub fn failures(&self) -> u64 {
-        self.tallies.iter().map(|t| t.fails).sum()
+        self.tallies.iter().filter(|t| !t.info() && !t.ok()).count() as u64
     }
 
     pub fn print(&self, title: &str) {
         println!("\n== {title} ==");
         for t in &self.tallies {
-            let mark = if t.fails == 0 { "PASS" } else { "FAIL" };
-            println!("{mark} {:>7}/{:<7} {:>8.3}%  {}", t.runs - t.fails, t.runs, t.rate() * 100.0, t.name);
+            let mark = if t.info() || title.contains("informational") { "INFO" } else if t.ok() { "PASS" } else { "FAIL" };
+            let target = if t.target < 1.0 { format!("  (target {:.1}%)", t.target * 100.0) } else { String::new() };
+            println!("{mark} {:>7}/{:<7} {:>8.3}%  {}{target}", t.runs - t.fails, t.runs, t.rate() * 100.0, t.name);
             for e in t.examples.iter().take(3) {
                 println!("        e.g. {e}");
             }

@@ -34,6 +34,8 @@ pub struct ChampionDb {
     champs: Vec<Champion>,
     by_key: HashMap<String, ChampId>,
     all: ChampSet,
+    /// Side-lane and early-game strength a team can expect from a role that is still open (upper half of its champions).
+    prospects: [[f32; 2]; 5],
 }
 
 /// Lowercase alphanumerics, plus Riot's internal names for a few champions.
@@ -94,7 +96,25 @@ impl ChampionDb {
             champs.push(Champion { id, key, name: f[0].to_string(), roles, attrs });
         }
         let all = ChampSet::first_n(champs.len());
-        Ok(ChampionDb { champs, by_key, all })
+        let mut db = ChampionDb { champs, by_key, all, prospects: [[0.0; 2]; 5] };
+        db.refresh_prospects();
+        Ok(db)
+    }
+
+    fn refresh_prospects(&mut self) {
+        for r in Role::ALL {
+            for (k, attr) in [SIDE, EARLY].into_iter().enumerate() {
+                let mut v: Vec<f32> = self.champs.iter().filter(|c| c.plays(r)).map(|c| c.attrs[attr]).collect();
+                v.sort_by(|a, b| b.total_cmp(a));
+                v.truncate(v.len().div_ceil(2));
+                self.prospects[r.index()][k] = if v.is_empty() { 0.0 } else { v.iter().sum::<f32>() / v.len() as f32 };
+            }
+        }
+    }
+
+    /// `[side lane, early game]` to expect from the role if it is still open.
+    pub fn prospect(&self, role: usize) -> [f32; 2] {
+        self.prospects[role]
     }
 
     pub fn len(&self) -> usize {
@@ -107,6 +127,7 @@ impl ChampionDb {
     pub fn add_roles(&mut self, id: ChampId, mask: u8) {
         if let Some(c) = self.champs.get_mut(id as usize) {
             c.roles |= mask & 0b1_1111;
+            self.refresh_prospects();
         }
     }
 

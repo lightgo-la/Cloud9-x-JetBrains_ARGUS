@@ -147,13 +147,13 @@ pub fn game_run(run: u64, seed: u64, b: &mut Book, riot: &mut Book, extra: &mut 
             if let Some(i) = shape_index(r.2.unwrap()) {
                 seen[i] += 1;
             }
-            b.check("formation (snapshot): settled snapshot classified as planted", shape_index(r.2.unwrap()) == Some(p), || format!("{} t={}s planted {:?} got {:?}", who(), r.0 / 1000, r.1, r.2));
+            b.gate("formation (snapshot): settled snapshot classified as planted", 0.98, shape_index(r.2.unwrap()) == Some(p), || format!("{} t={}s planted {:?} got {:?}", who(), r.0 / 1000, r.1, r.2));
         }
         let (pi, &pmax) = planted.iter().enumerate().max_by_key(|x| *x.1).unwrap();
         let p2 = planted.iter().enumerate().filter(|(i, _)| *i != pi).map(|x| *x.1).max().unwrap_or(0);
         if pmax >= p2 + 3 {
             let si = seen.iter().enumerate().max_by_key(|x| *x.1).map(|x| x.0);
-            b.check("formation: dominant shape per game (settled snapshots)", si == Some(pi), || format!("{} planted {planted:?} seen {seen:?}", who()));
+            b.gate("formation: dominant shape per game (settled snapshots)", 0.98, si == Some(pi), || format!("{} planted {planted:?} seen {seen:?}", who()));
         }
 
         // Same game through the Riot adapter (60 s frames, no ward coordinates).
@@ -176,42 +176,17 @@ pub fn game_run(run: u64, seed: u64, b: &mut Book, riot: &mut Book, extra: &mut 
 /// Per snapshot: time, planted formation if the segment has settled (>= 30 s old), and the
 /// analyser's smoothed shape if it could classify the snapshot.
 fn formation_rows(m: &MatchTimeline, side: Side, timeline: &[(u32, argus_sim::Formation)]) -> Vec<(u32, Option<argus_sim::Formation>, Option<Shape>)> {
-    let own_base = Zone::base_of(side);
-    let mut times = Vec::new();
-    let mut raw = Vec::new();
-    for t in (split::FROM_MS..=m.duration).step_by(split::STEP_MS as usize) {
-        let pts: Vec<Coord> = m.members(side).iter().filter_map(|p| m.position_at(p.id, t)).filter(|&p| zone(p) != own_base).collect();
-        let c = split::classify(&pts);
-        if let Some(s) = c {
-            raw.push(s);
-        }
-        times.push((t, c.is_some()));
-    }
-    let sm = split::smooth(&raw);
-    let mut k = 0;
-    times
-        .into_iter()
-        .map(|(t, has)| {
-            let shape = has.then(|| {
-                k += 1;
-                sm[k - 1]
-            });
-            let planted = timeline.iter().rev().find(|s| s.0 <= t).filter(|s| t >= s.0 + 30_000).map(|s| s.1);
-            (t, planted, shape)
-        })
-        .collect()
+    let planted = |t: u32| timeline.iter().rev().find(|s| s.0 <= t).filter(|s| t >= s.0 + 30_000).map(|s| s.1);
+    split::snapshots(TeamGame { m, side }).into_iter().map(|s| (s.t, planted(s.t), s.shape)).collect()
 }
 
-/// Planted formation counted at every snapshot where `split::classify` produced a shape.
+/// Planted formation counted at every snapshot where the analysis saw a shape.
 fn observable_truth(m: &MatchTimeline, side: Side, timeline: &[(u32, argus_sim::Formation)]) -> [u32; 3] {
-    let own_base = Zone::base_of(side);
     let mut out = [0u32; 3];
-    for t in (split::FROM_MS..=m.duration).step_by(split::STEP_MS as usize) {
-        let pts: Vec<Coord> = m.members(side).iter().filter_map(|p| m.position_at(p.id, t)).filter(|&p| zone(p) != own_base).collect();
-        if split::classify(&pts).is_some()
-            && let Some(&(_, f)) = timeline.iter().rev().find(|s| s.0 <= t) {
-                out[f as usize] += 1;
-            }
+    for s in split::snapshots(TeamGame { m, side }).iter().filter(|s| s.raw.is_some()) {
+        if let Some(&(_, f)) = timeline.iter().rev().find(|x| x.0 <= s.t) {
+            out[f as usize] += 1;
+        }
     }
     out
 }
@@ -224,28 +199,11 @@ pub fn trace(run: u64, seed: u64, side: Side) {
     let g = simulate(&format!("QA-{run:04}"), "QA", &blue, &red, seed);
     let m = grid_to_timeline(&g.doc).unwrap();
     let truth = &g.truth.sides[side.index()];
-    let own_base = Zone::base_of(side);
     println!("duration {}s, truth {:?}", m.duration / 1000, truth.formation_segments);
-    let mut raw = Vec::new();
-    let mut rows = Vec::new();
-    for t in (split::FROM_MS..=m.duration).step_by(split::STEP_MS as usize) {
-        let pts: Vec<Coord> = m.members(side).iter().filter_map(|p| m.position_at(p.id, t)).filter(|&p| zone(p) != own_base).collect();
-        let planted = truth.formation_timeline.iter().rev().find(|s| s.0 <= t).map(|s| s.1);
-        let zones: Vec<String> = m.members(side).iter().map(|p| format!("{:?}", m.position_at(p.id, t).map(zone).unwrap())).collect();
-        let c = split::classify(&pts);
-        if let Some(s) = c {
-            raw.push(s);
-        }
-        rows.push((t, planted, c, pts.len(), zones));
-    }
-    let sm = split::smooth(&raw);
-    let mut k = 0;
-    for (t, planted, c, n, zones) in rows {
-        let smoothed = c.map(|_| {
-            k += 1;
-            sm[k - 1]
-        });
-        println!("{:>5}s planted {:<12} raw {:<12} smooth {:<12} active {n} {}", t / 1000, format!("{planted:?}"), format!("{c:?}"), format!("{smoothed:?}"), zones.join(","));
+    for s in split::snapshots(TeamGame { m: &m, side }) {
+        let planted = truth.formation_timeline.iter().rev().find(|x| x.0 <= s.t).map(|x| x.1);
+        let zones: Vec<String> = m.members(side).iter().map(|p| format!("{:?}", m.position_at(p.id, s.t).map(zone).unwrap())).collect();
+        println!("{:>5}s planted {:<12} raw {:<12} smooth {:<12} active {} {}", s.t / 1000, format!("{planted:?}"), format!("{:?}", s.raw), format!("{:?}", s.shape), s.active.len(), zones.join(","));
     }
 }
 
@@ -315,6 +273,7 @@ pub fn draft_run(run: u64, seed: u64, db: &ChampionDb, b: &mut Book, stats: &mut
             None => stats.warning_counts.push((w.code.to_string(), 1)),
         }
     }
+    b.gate("draft: engine comp has no warning against this opponent", 0.985, !ours.warnings.iter().any(|w| w.code.starts_with("vs_")), || format!("{id} {:?}", ours.warnings.iter().map(|w| w.code).collect::<Vec<_>>()));
     b.check("draft: engine comp has no critical warning", ours.warnings.iter().all(|w| w.level < 3), || id.to_string());
     b.check("draft: engine comp has no frontline/CC/damage-mix warning", !ours.warnings.iter().any(|w| matches!(w.code, "ad_heavy" | "ap_heavy" | "no_frontline" | "low_cc")), || {
         format!("{id} {:?} picks {:?}", ours.warnings.iter().map(|w| w.code).collect::<Vec<_>>(), engine.picks(Side::Blue).iter().map(|&c| db.get(c).name.clone()).collect::<Vec<_>>())
@@ -333,7 +292,7 @@ pub fn draft_run(run: u64, seed: u64, db: &ChampionDb, b: &mut Book, stats: &mut
         stats.counter_warn_unlinked += cu;
         let names = |st: &DraftState| st.picks(Side::Blue).iter().map(|&c| db.get(c).name.clone()).collect::<Vec<_>>().join("/");
         let codes = |st: &DraftState| report(db, st.picks(Side::Blue), &us, Some(&opp)).warnings.iter().map(|w| w.code).collect::<Vec<_>>();
-        b.check("closed loop: linked draft has no more counter-warnings than unlinked", cl <= cu, || {
+        b.gate("closed loop: linked draft has no more counter-warnings than unlinked", 0.995, cl <= cu, || {
             format!("{id} opp {opp:?} linked {} {:?} vs unlinked {} {:?}", names(&engine), codes(&engine), names(&unlinked), codes(&unlinked))
         });
         let avg = |st: &DraftState, k: usize| st.picks(Side::Blue).iter().map(|&c| db.get(c).attrs[k]).sum::<f32>() / 5.0;

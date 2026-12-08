@@ -111,6 +111,16 @@ impl Series {
             if rec.us_picks.len() != 5 || rec.them_picks.len() != 5 || picks.len() != 10 {
                 return Err(format!("game {} does not have ten different picks", i + 1));
             }
+            // The finished games have to obey the same rules as the moves below (QC: only the number of picks was checked).
+            let bans: ChampSet = rec.us_bans.iter().chain(&rec.them_bans).copied().collect();
+            let count = rec.us_bans.len() + rec.them_bans.len();
+            if rec.us_bans.len() > 5 || rec.them_bans.len() > 5 || bans.len() as usize != count || rec.us_picks.iter().chain(&rec.them_picks).any(|&c| bans.contains(c)) {
+                return Err(format!("game {} has impossible bans", i + 1));
+            }
+            let (us, them) = s.locks();
+            if let Some(&c) = rec.us_picks.iter().find(|&&c| us.contains(c)).or_else(|| rec.them_picks.iter().find(|&&c| them.contains(c))) {
+                return Err(format!("game {}: {} was already played in this Fearless series", i + 1, db.get(c).name));
+            }
             s.games.push(rec);
         }
         s.reset_game(); // applies the locks of the finished games
@@ -362,6 +372,37 @@ mod tests {
         let plain = ChampionDb::builtin();
         let r = Series::restore(&plain, &s.save(&db)).unwrap();
         assert_eq!(r.save(&plain), s.save(&db));
+    }
+
+    #[test]
+    fn finished_games_of_a_save_obey_the_rules() {
+        let db = ChampionDb::builtin();
+        let names = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let one = SavedGame { us_side: Side::Blue, us_picks: names(&["Ornn", "Vi", "Ahri", "Jinx", "Lulu"]), them_picks: names(&["Gnar", "Sejuani", "Azir", "Kai'Sa", "Rell"]), us_bans: names(&["Yone"]), them_bans: vec![] };
+        // The second game swaps the teams' champions.
+        let two = SavedGame { us_picks: one.them_picks.clone(), them_picks: one.us_picks.clone(), ..one.clone() };
+        let load = |mode, games: &[&SavedGame]| Series::restore(&db, &SavedSeries { mode, best_of: 5, us_side: Side::Blue, games: games.iter().map(|g| (*g).clone()).collect(), moves: vec![] });
+        assert!(load(FearlessMode::Hard, &[&one]).is_ok());
+        assert!(load(FearlessMode::Hard, &[&one, &two]).unwrap_err().contains("already played"));
+        assert!(load(FearlessMode::Soft, &[&one, &two]).is_ok(), "a team may play what the other has played");
+        // Each team on its own: one champion played again, nine new ones.
+        let fresh = SavedGame { us_picks: names(&["Jax", "Lee Sin", "Orianna", "Xayah", "Rakan"]), them_picks: names(&["Shen", "Viego", "Syndra", "Aphelios", "Thresh"]), ..one.clone() };
+        assert!(load(FearlessMode::Hard, &[&one, &fresh]).is_ok());
+        let again = |us: bool| {
+            let mut g = fresh.clone();
+            if us { g.us_picks[0] = "Ornn".into() } else { g.them_picks[0] = "Gnar".into() }
+            g
+        };
+        for mode in [FearlessMode::Soft, FearlessMode::Hard] {
+            assert!(load(mode, &[&one, &again(true)]).unwrap_err().contains("Ornn"));
+            assert!(load(mode, &[&one, &again(false)]).unwrap_err().contains("Gnar"));
+        }
+        assert!(load(FearlessMode::Off, &[&one, &one]).is_ok());
+        let banned = SavedGame { them_bans: names(&["Ahri"]), ..one.clone() };
+        let twice = SavedGame { them_bans: names(&["Yone"]), ..one.clone() };
+        for g in [&banned, &twice] {
+            assert!(load(FearlessMode::Off, &[g]).unwrap_err().contains("impossible bans"));
+        }
     }
 
     #[test]

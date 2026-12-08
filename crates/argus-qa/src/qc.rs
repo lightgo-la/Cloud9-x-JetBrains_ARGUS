@@ -63,7 +63,7 @@ fn set_of(v: &[ChampId]) -> ChampSet {
     v.iter().copied().collect()
 }
 
-fn random_ctx(rng: &mut Rng, db: &ChampionDb) -> TeamContext {
+pub fn random_ctx(rng: &mut Rng, db: &ChampionDb) -> TeamContext {
     let t = OpponentTendency { early_aggression: rng.f32(), split_131: rng.f32(), split_14: rng.f32() * 0.5, gank_top: rng.f32() };
     let weights = if rng.chance(0.7) { weights_vs(&t).0 } else { Default::default() };
     let comfort = if rng.chance(0.6) { (0..db.len()).map(|_| if rng.chance(0.08) { rng.f32() } else { 0.0 }).collect() } else { vec![] };
@@ -289,7 +289,7 @@ impl FuzzPool {
 }
 
 /// Picks a random node and damages it.
-fn mutate(v: &mut Value, rng: &mut Rng, depth: usize) {
+pub fn mutate(v: &mut Value, rng: &mut Rng, depth: usize) {
     let choose_child = rng.chance(0.75) && depth < 8;
     match v {
         Value::Object(m) if choose_child && !m.is_empty() => {

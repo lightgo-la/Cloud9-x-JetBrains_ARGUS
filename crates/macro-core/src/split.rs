@@ -53,6 +53,11 @@ fn together(points: &[Coord], keep: usize) -> bool {
         })
 }
 
+/// A player who was in the base this many snapshots ago or less is on the way back and counts where they are going. Found by QA: somebody
+/// walking to the top lane through the jungle turned a 1-3-1 into a 1-4. Leaving such players out altogether reads synthetic games perfectly
+/// and real teams worse (the split-half correlation of the 1-3-1 share in 2026 falls from 0.41 to 0.07); this way it rises to 0.54.
+pub const RETURN_STEPS: u32 = 2;
+
 /// Snapshots on each side whose majority decides a snapshot (rotations are transient).
 pub const SMOOTH_RADIUS: usize = 2;
 
@@ -89,49 +94,73 @@ pub fn classify(points: &[Coord]) -> Option<Shape> {
     }
 }
 
-/// Majority over a sliding window; ties keep the snapshot's own shape.
-pub fn smooth(raw: &[Shape]) -> Vec<Shape> {
+/// Majority over a sliding window of time; ties keep the snapshot's own shape. Snapshots without a shape (too few players up) have no
+/// vote, and what lies beyond the window does not move closer because of them.
+pub fn smooth(raw: &[Option<Shape>]) -> Vec<Option<Shape>> {
     (0..raw.len())
         .map(|i| {
+            let own = raw[i]?;
             let w = &raw[i.saturating_sub(SMOOTH_RADIUS)..(i + SMOOTH_RADIUS + 1).min(raw.len())];
-            let count = |s: Shape| w.iter().filter(|&&x| x == s).count();
-            let best = [Shape::OneThreeOne, Shape::OneFour, Shape::Grouped, Shape::Other].into_iter().max_by_key(|&s| count(s)).unwrap();
-            if count(best) > count(raw[i]) { best } else { raw[i] }
+            let count = |s: Shape| w.iter().filter(|&&x| x == Some(s)).count();
+            let best = [Shape::OneThreeOne, Shape::OneFour, Shape::Grouped, Shape::Other].into_iter().max_by_key(|&s| count(s))?;
+            Some(if count(best) > count(own) { best } else { own })
         })
         .collect()
+}
+
+/// One look at a team: who is out on the map, and the shape they form.
+pub struct Snapshot {
+    pub t: Millis,
+    pub active: Vec<Coord>,
+    pub raw: Option<Shape>,
+    pub shape: Option<Shape>,
+}
+
+/// Every snapshot of one team from [`FROM_MS`] on.
+pub fn snapshots(g: TeamGame) -> Vec<Snapshot> {
+    let own_base = Zone::base_of(g.side);
+    let members = g.m.members(g.side);
+    // Between sparse frames (Riot: 60 s) interpolated players stand where nobody was: read the
+    // shape only where positions are real, and do not smooth over minutes.
+    let sparse = g.m.sample_interval_ms() > LOW_RES_MS;
+    let times: Vec<Millis> = if sparse {
+        g.m.tracks[members[0].id as usize].iter().map(|s| s.t).filter(|&t| t >= FROM_MS && t <= g.m.duration).collect()
+    } else {
+        (FROM_MS..=g.m.duration).step_by(STEP_MS as usize).collect()
+    };
+    let at_base = |id, t| g.m.position_at(id, t).is_none_or(|p| zone(p) == own_base);
+    let mut out: Vec<Snapshot> = times
+        .into_iter()
+        .map(|t| {
+            // Where a player who has just left the base is going; where they are now if they die or the game ends on the way.
+            let place = |id| {
+                let left = (1..=RETURN_STEPS).find(|k| at_base(id, t - k * STEP_MS)).filter(|_| !sparse);
+                let there = left.map(|k| t + (RETURN_STEPS + 1 - k) * STEP_MS).filter(|&u| u <= g.m.duration && !at_base(id, u));
+                g.m.position_at(id, there.unwrap_or(t))
+            };
+            let active: Vec<Coord> = members.iter().filter(|p| !at_base(p.id, t)).filter_map(|p| place(p.id)).collect();
+            let raw = classify(&active);
+            Snapshot { t, active, raw, shape: raw }
+        })
+        .collect();
+    if !sparse {
+        let smoothed = smooth(&out.iter().map(|s| s.raw).collect::<Vec<_>>());
+        out.iter_mut().zip(smoothed).for_each(|(s, shape)| s.shape = shape);
+    }
+    out
 }
 
 pub fn analyze(games: &[TeamGame]) -> SplitReport {
     let mut counts = [0usize; 4];
     let (mut spread, mut side, mut n) = (0.0f64, 0.0f64, 0usize);
     for &g in games {
-        let own_base = Zone::base_of(g.side);
-        let mut raw = Vec::new();
-        // Between sparse frames (Riot: 60 s) interpolated players stand where nobody was: read the
-        // shape only where positions are real, and do not smooth over minutes.
-        let sparse = g.m.sample_interval_ms() > LOW_RES_MS;
-        let times: Vec<Millis> = if sparse {
-            g.m.tracks[g.m.members(g.side)[0].id as usize].iter().map(|s| s.t).filter(|&t| t >= FROM_MS && t <= g.m.duration).collect()
-        } else {
-            (FROM_MS..=g.m.duration).step_by(STEP_MS as usize).collect()
-        };
-        for t in times {
-            let pts: Vec<Coord> = g
-                .m
-                .members(g.side)
-                .iter()
-                .filter_map(|p| g.m.position_at(p.id, t))
-                .filter(|&p| zone(p) != own_base)
-                .collect();
-            let Some(shape) = classify(&pts) else { continue };
-            raw.push(shape);
-            let c = centroid(&pts);
-            spread += (pts.iter().map(|p| p.dist2(c)).sum::<f32>() / pts.len() as f32).sqrt() as f64;
-            side += pts.iter().filter(|&&p| matches!(zone(p), Zone::TopLane | Zone::BotLane)).count() as f64 / pts.len() as f64;
+        for s in snapshots(g) {
+            let Some(shape) = s.shape else { continue };
+            let c = centroid(&s.active);
+            spread += (s.active.iter().map(|p| p.dist2(c)).sum::<f32>() / s.active.len() as f32).sqrt() as f64;
+            side += s.active.iter().filter(|&&p| matches!(zone(p), Zone::TopLane | Zone::BotLane)).count() as f64 / s.active.len() as f64;
+            counts[shape as usize] += 1;
             n += 1;
-        }
-        for s in if sparse { raw } else { smooth(&raw) } {
-            counts[s as usize] += 1;
         }
     }
     let f = |i: usize| rate(counts[i], n);
@@ -181,10 +210,14 @@ mod tests {
     fn smoothing_removes_transients_only() {
         use Shape::*;
         let raw = [OneThreeOne, OneThreeOne, OneFour, OneThreeOne, OneThreeOne, Grouped, Grouped, Grouped, Grouped, Grouped];
-        let s = smooth(&raw);
-        assert_eq!(s[2], OneThreeOne, "one-snapshot blip is a rotation");
-        assert_eq!(&s[6..], &[Grouped; 4], "sustained shape survives");
-        assert_eq!(smooth(&[]), Vec::<Shape>::new());
-        assert_eq!(smooth(&[OneFour]), vec![OneFour]);
+        let s = smooth(&raw.map(Some));
+        assert_eq!(s[2], Some(OneThreeOne), "one-snapshot blip is a rotation");
+        assert_eq!(&s[6..], &[Some(Grouped); 4], "sustained shape survives");
+        assert!(smooth(&[]).is_empty());
+        assert_eq!(smooth(&[Some(OneFour)]), [Some(OneFour)]);
+        // Four deaths in between: what happened a minute ago has no say.
+        let gap = [Some(Grouped), Some(Grouped), None, None, None, None, Some(OneFour), Some(OneThreeOne), Some(OneThreeOne)];
+        assert_eq!(smooth(&gap)[..6], gap[..6]);
+        assert_eq!(smooth(&gap)[6], Some(OneThreeOne));
     }
 }

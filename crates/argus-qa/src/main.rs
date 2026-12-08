@@ -1,11 +1,12 @@
 //! argus-qa — large randomised QC and QA campaigns.
 //!
-//!   argus-qa qc [--runs 10000] [--seed S]
+//!   argus-qa qc [--runs 10000] [--seed S]      (rules: drafts, files, saves, simulator, suggestions)
 //!   argus-qa qa [--runs 1000]  [--seed S]
 //!
 //! Reports go to target/qa/{qc,qa}-report.json; exit code 1 if any hard check failed.
 
 mod effects;
+mod features;
 mod grid;
 mod qa;
 mod qc;
@@ -36,7 +37,8 @@ fn main() {
             let runs: u64 = arg(&args, "--runs", 10_000);
             let seed: u64 = arg(&args, "--seed", 20_261_206);
             let pool = qc::FuzzPool::new();
-            let (mut draft, mut adapter, mut mac) = (Book::default(), Book::default(), Book::default());
+            let parts = features::Parts::new();
+            let (mut draft, mut adapter, mut mac, mut feat) = (Book::default(), Book::default(), Book::default(), Book::default());
             let t0 = Instant::now();
             for i in 0..runs {
                 let mut rng = Rng::new(seed.wrapping_add(i.wrapping_mul(0x9E37_79B9)));
@@ -45,6 +47,8 @@ fn main() {
                 }
                 qc::adapter_run(i, &mut rng, &pool, &mut adapter);
                 qc::macro_run(i, &mut rng, &mut mac);
+                // Own random numbers, so that the three campaigns above stay comparable with earlier reports.
+                features::run(i, &mut Rng::new(seed ^ i.wrapping_mul(0xA24B_AED4_963E_E407)), &parts, &db, &mut feat);
                 if (i + 1) % 1000 == 0 {
                     eprintln!("qc {}/{runs} ({:.0}s)", i + 1, t0.elapsed().as_secs_f64());
                 }
@@ -52,9 +56,10 @@ fn main() {
             draft.print(&format!("QC draft ({runs} series)"));
             adapter.print(&format!("QC adapters ({runs} mutated files)"));
             mac.print(&format!("QC macro ({runs} malformed timelines)"));
-            let fails = draft.failures() + adapter.failures() + mac.failures();
+            feat.print(&format!("QC saves, simulator, suggestions, statistics, GRID feeds ({runs} of each)"));
+            let fails = draft.failures() + adapter.failures() + mac.failures() + feat.failures();
             println!("\nQC: {runs} runs, {fails} failed checks, {:.1}s", t0.elapsed().as_secs_f64());
-            write("qc-report.json", &serde_json::json!({"runs": runs, "seed": seed, "draft": draft, "adapter": adapter, "macro": mac}));
+            write("qc-report.json", &serde_json::json!({"runs": runs, "seed": seed, "draft": draft, "adapter": adapter, "macro": mac, "features": feat}));
             std::process::exit((fails > 0) as i32);
         }
         Some("qa") => {
@@ -95,8 +100,8 @@ fn main() {
             write("qa-report.json", &serde_json::json!({"runs": runs, "seed": seed, "analysis": analysis, "riot": riot, "draft": draft, "draft_stats": {
                 "engine_score": d.engine_score / n, "random_score": d.random_score / n, "warning_counts": d.warning_counts,
                 "latency_ms": {"p50": pctl(0.5), "p95": pctl(0.95), "max": pctl(1.0)}}}));
-            let soft = |b: &Book| b.tallies.iter().filter(|t| !t.name.contains("informational")).map(|t| t.fails).sum::<u64>();
-            let hard = analysis.failures() + soft(&draft) + riot.tallies.iter().filter(|t| !t.name.contains("informational")).map(|t| t.fails).sum::<u64>();
+            let hard = analysis.failures() + riot.failures() + draft.failures();
+            println!("QA: {hard} checks missed their target");
             std::process::exit((hard > 0) as i32);
         }
         Some("effects") => {

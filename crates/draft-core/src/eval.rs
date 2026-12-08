@@ -185,13 +185,25 @@ pub fn composition(db: &ChampionDb, picks: &[ChampId], ctx: &TeamContext) -> f32
         warned += (t[CC] < CC_FRAC * T_CC * k) as u8 as f32;
         s -= WARN_STEP * warned;
     }
-    if n >= 2 {
-        // Ramp in with the number of picks: an early support should not be ruled out just because
-        // two champions cannot yet average a side-lane threat.
+    let roles = assign_roles(&masks[..n]);
+    if n >= 2 && (w.side_min > 0.0 || w.early_min > 0.0) {
+        // Judge the team as it can still become: a bot laner and a support to come will not add much in the side lanes, a top laner will.
+        // (QA: the average so far let the engine run into picks that could no longer lift the team over the floor.)
+        let (mut side, mut early) = (t[SIDE], t[EARLY]);
+        if let Some(r) = &roles {
+            let open = (0..5).filter(|i| !r[..n].iter().any(|x| *x as usize == *i));
+            for p in open.map(|i| db.prospect(i)) {
+                side += p[0];
+                early += p[1];
+            }
+        } else {
+            (side, early) = (side / k, early / k);
+        }
+        // Ramp in with the number of picks: much can still change after two.
         let ramp = (nf - 1.0) / 4.0;
-        s -= ramp * (floor_penalty(w.side_min, t[SIDE] / nf) + floor_penalty(w.early_min, t[EARLY] / nf));
+        s -= ramp * (floor_penalty(w.side_min, side / 5.0) + floor_penalty(w.early_min, early / 5.0));
     }
-    match assign_roles(&masks[..n]) {
+    match roles {
         None => s -= ROLE_PENALTY,
         Some(roles) if w.top_early > 0.0 || w.top_min > 0.0 => {
             if let Some(i) = (0..n).find(|&i| roles[i] as usize == Role::Top.index()) {

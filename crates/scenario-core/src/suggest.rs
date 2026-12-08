@@ -48,7 +48,7 @@ fn formation_for(us: &Comp, them: &Comp) -> (LateFormation, Evidence) {
 }
 
 /// A trait gets a plan of its own only if it is real with at least this probability. Chosen on the teams of 2025, checked on those of
-/// 2026 (`argus-qa grid`): 71 % of such plans are found again in the other half of the team's games, by chance it would be 29 %.
+/// 2026 (`argus-qa grid`): 72 % of such plans are found again in the other half of the team's games, by chance it would be 30 %.
 pub const MIN_CONFIDENCE: f32 = 0.9;
 /// With fewer games nothing is called a habit.
 pub const MIN_GAMES: usize = 8;
@@ -93,7 +93,7 @@ fn against_professionals(t: &Traits, opp: &Opponent, us: &Comp, them: &Comp, min
         (more_vision, Suggested { template: "avoid_vision", plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::TopSide, jungle_focus: JungleFocus::Farm, ..base }, evidence: vec![vision.clone(), late_ev.clone()], confidence: None }),
         (1.0 - more_vision, Suggested { template: "own_the_river", plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::Dragon, first_gank: weakest, ..base }, evidence: vec![vision, weak_ev.clone()], confidence: None }),
         (splits, Suggested { template: "break_split", plan: Plan { late_formation: LateFormation::Grouped, objective_focus: ObjectiveFocus::Dragon, jungle_focus: JungleFocus::Farm, ..base }, evidence: vec![side.clone(), place("more:grouped", "less:grouped", t.grouped), ev("teamfight_edge", us.fight() - them.fight())], confidence: None }),
-        (1.0 - splits, Suggested { template: "stretch_group", plan: Plan { late_formation: splitting, objective_focus: ObjectiveFocus::TopSide, vision: Level3::High, ..base }, evidence: vec![place("more:grouped", "less:grouped", t.grouped), side, ev("our_splitter", us.splitter())], confidence: None }),
+        (1.0 - splits, Suggested { template: "stretch_group", plan: Plan { first_gank: GankLane::Top, jungle_focus: JungleFocus::Gank, late_formation: splitting, objective_focus: ObjectiveFocus::TopSide, vision: Level3::High, ..base }, evidence: vec![place("more:grouped", "less:grouped", t.grouped), side, ev("our_splitter", us.splitter())], confidence: None }),
         (start, Suggested { template: "path_away", plan: Plan { jungle_start: away, first_gank: if their_top { GankLane::Top } else { GankLane::Bot }, jungle_focus: JungleFocus::Gank, ..base }, evidence: vec![place("more:topside_start", "less:topside_start", t.topside_start), ev("their_topside_rate", opp.topside_rate)], confidence: None }),
     ];
     plans.retain(|p| p.0 >= min_confidence && opp.enough_games);
