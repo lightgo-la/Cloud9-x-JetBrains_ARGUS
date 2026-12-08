@@ -7,6 +7,7 @@ import { t } from "./i18n.js";
 import { renderScenarios, renderSimulation } from "./scenarios.js";
 import { clearMatches, saveMatches, storedMatches } from "./store.js";
 import { fetchDraftMeta } from "./library.js";
+import { relabelIntro } from "./intro.js";
 
 let version = 0; // counts what was loaded, so that late samples do not land in other data
 
@@ -156,6 +157,7 @@ export function renderDataMenu() {
   $("data-note").textContent = t(S.synthetic ? "synthetic" : S.grid ? "data_grid" : "data_real");
   $("m-count").textContent = t("matches_loaded", { n }) + (S.pending ? ` · ${t("samples_pending", { n: S.pending })}` : "");
   $("m-unsaved").hidden = !S.unsaved;
+  relabelIntro(); // it says whether these are sample games
 }
 
 function afterDataChange() {
@@ -170,6 +172,14 @@ function afterDataChange() {
   const vals = teams.map((x) => JSON.parse(A.profile(x.team)).tendency.dragon_wards_per_window);
   S.leagueVision = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
   fillMatchup(teams);
+}
+
+/** The matchup the demo and the example answers are about; other loaded games keep their own. */
+export const DEMO_TEAMS = { us: "Team Azure", them: "Red Lynx" };
+export function chooseDemoTeams() {
+  if (!S.synthetic) return;
+  $("g-us").value = DEMO_TEAMS.us;
+  $("g-them").value = DEMO_TEAMS.them;
 }
 
 function fillMatchup(teams) {

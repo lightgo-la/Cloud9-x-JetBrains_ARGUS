@@ -1,7 +1,7 @@
 // Steps 3 and 4: strategy scenarios (AI or data-driven) and the Monte-Carlo scenario simulation.
 import { t, getLang } from "./i18n.js";
 import { escapeHtml as esc } from "./md.js";
-import { fmtUsd, providerName } from "./assist.js";
+import { aiOffline, fmtUsd, providerName } from "./assist.js";
 
 const LIB_KEY = "argus.scenarios.v1";
 const SERIES_HEX = ["#338ced", "#e76624", "#00a888"]; // validated categorical slots (dark)
@@ -53,6 +53,7 @@ const cloneScenario = (s) => {
   const c = structuredClone(s);
   delete c._editing;
   delete c.batch;
+  delete c.demo; // a copy belongs to the coach
   return c;
 };
 export function scenarios() {
@@ -142,6 +143,16 @@ function generateFromData() {
   // General plans must not look like an answer to this opponent.
   const general = !r.inputs.opponent_team ? "" : !o.enough_games ? "sc_few_games" : o.traits && !r.scenarios.some((s) => s.confidence != null) ? "sc_no_trait" : "";
   setStatus(() => `✓ ${esc(t("sc_added", { n }))}${general ? ` ${esc(t(general, { n: games }))}` : ""}`, "ok");
+}
+
+/** Fills steps 3 and 4 for the demo: plans from the data, simulated. Plans of an earlier demo are replaced. */
+export function demoPlans() {
+  lib = lib.filter((s) => !s.demo);
+  const before = lib.length;
+  generateFromData();
+  lib.slice(0, lib.length - before).forEach((s) => (s.demo = true));
+  save();
+  runSimulation();
 }
 
 /** A scenario streamed by the server: shown at once, in order, at the top of the library. */
@@ -249,7 +260,7 @@ async function generateWithAI() {
   } finally {
     clearInterval(timer);
     aiCtl = null;
-    $("sc-ai").disabled = false;
+    renderAI();
     $("sc-stop").hidden = true;
   }
 }
@@ -307,9 +318,18 @@ export function renderScenarios() {
   $("sc-simulate").disabled = sel === 0;
   $("sc-clear").disabled = lib.length === 0;
   $("sc-empty").hidden = lib.length > 0;
-  $("sc-empty").innerHTML = `<b>${esc(t("sc_empty_title"))}</b><p>${esc(t("sc_empty_body"))}</p>`;
+  $("sc-empty").innerHTML = `<b>${esc(t("sc_empty_title"))}</b><p>${esc(t(aiOffline() ? "sc_empty_offline" : "sc_empty_body"))}</p><button class="primary" data-fill="plans">${esc(t("sc_data"))}</button>`;
+  renderAI();
   $("sc-list").innerHTML = lib.map(cardHtml).join("");
   paintStatus();
+}
+
+/** Without a server there is no AI: say so on the button instead of after a click. */
+function renderAI() {
+  const off = aiOffline();
+  $("sc-ai").disabled = off || !!aiCtl;
+  $("sc-ai-off").hidden = !off;
+  $("sc-data").classList.toggle("primary", off);
 }
 
 function onCardClick(e) {
@@ -423,16 +443,19 @@ function chartSvg(ss) {
   hi += span * 0.05;
   const x = (m) => L + ((m - xs[0]) / (xs.at(-1) - xs[0])) * (W - L - R);
   const y = (g) => T + (1 - (g - lo) / (hi - lo)) * (H - T - B);
-  const step = Math.pow(10, Math.floor(Math.log10((hi - lo) / 4)));
+  const rough = (hi - lo) / 6, unit = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 5, 10].find((m) => m * unit >= rough) * unit; // 4 to 7 round lines
   const ticks = [];
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) ticks.push(v);
   const grid = ticks.map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="${v === 0 ? "zero" : "grid"}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${goldFmt(v)}</text>`).join("");
   const xt = xs.map((m) => `<text x="${x(m)}" y="${H - 8}" text-anchor="middle">${m}′</text>`).join("");
+  // One band: with the same luck for every plan they lie on top of each other and would hide the lines.
   const bands = ss
+    .filter((s) => s.baseline)
     .map((s) => {
       const top = s.r.gold.map((b) => `${x(b.minute)},${y(b.p90)}`).join(" ");
       const bot = s.r.gold.slice().reverse().map((b) => `${x(b.minute)},${y(b.p10)}`).join(" ");
-      return `<polygon points="${top} ${bot}" fill="${s.color}" opacity="${s.baseline ? 0.08 : 0.13}"/>`;
+      return `<polygon points="${top} ${bot}" fill="${s.color}" opacity="0.14"/>`;
     })
     .join("");
   const lines = ss
@@ -524,7 +547,7 @@ export function renderSimulation() {
   const ss = series();
   $("sim-results").hidden = !ss.length;
   $("sim-empty").hidden = !!ss.length;
-  $("sim-empty").innerHTML = `<b>${esc(t("sim_empty_title"))}</b><p>${esc(t(lib.length ? "sim_empty_body" : "sim_empty_no_lib"))}</p>`;
+  $("sim-empty").innerHTML = `<b>${esc(t("sim_empty_title"))}</b><p>${esc(t(lib.length ? "sim_empty_body" : "sim_empty_no_lib"))}</p>${lib.length ? "" : `<button class="primary" data-fill="simulation">${esc(t("sim_fill"))}</button>`}`;
   if (!ss.length) return;
   $("sim-cards").innerHTML = cardsHtml(ss) + `<p class="muted small sim-meta">${esc(t("sim_meta", { runs: simOut.runs, seed: simOut.seed, ms: simOut.ms.toFixed(0) }))}</p>`;
   $("sim-chart").innerHTML = chartSvg(ss);
@@ -586,6 +609,13 @@ export function initScenarios(opts) {
   ({ A, getMatchup, switchTab, showError } = opts);
   lib = load();
   $("sc-data").onclick = generateFromData;
+  $("sc-empty").onclick = (e) => e.target.closest("[data-fill]") && generateFromData();
+  $("sim-empty").onclick = (e) => {
+    if (!e.target.closest("[data-fill]")) return;
+    generateFromData();
+    runSimulation();
+  };
+  document.addEventListener("argus:ai-status", () => renderScenarios());
   $("sc-ai").onclick = generateWithAI;
   $("sc-stop").onclick = () => aiCtl?.abort();
   $("sc-clear").onclick = () => {

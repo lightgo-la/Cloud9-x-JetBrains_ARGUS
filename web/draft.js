@@ -84,6 +84,22 @@ export function act(fn) {
   try { setDraft(fn()); } catch (e) { showError(e); }
 }
 
+/** The demo: a whole first game, every choice the engine's first recommendation. */
+export function demoDraft() {
+  $("d-mode").value = "hard";
+  $("d-bo").value = "3";
+  $("d-side").value = "blue";
+  $("d-link").checked = true;
+  $("d-auto").checked = false;
+  newSeries();
+  let state = S.draft;
+  while (!state.complete) {
+    const best = JSON.parse(A.recommend(4, 6, 10)).recs[0];
+    state = JSON.parse(A.draft_apply(best.champ));
+  }
+  setDraft(A.draft_state());
+}
+
 export const champName = (id) => champs[id]?.name ?? "?";
 
 function sideName(side) {

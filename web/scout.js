@@ -5,7 +5,10 @@ import { Minimap, RAMP_BLUE, RAMP_ORANGE } from "./map.js";
 
 export let map;
 export function initMap() {
+  $("map").width = $("map").height = 640 * Math.min(2, Math.max(1, Math.ceil(devicePixelRatio))); // sharp on fine screens
   map = new Minimap($("map"));
+  // Another width (a turned phone, a step drawn while it was hidden) needs other text sizes.
+  new ResizeObserver(() => { if (S.profile && map.c.clientWidth && map.builtFor !== map.k) drawMap(); }).observe(map.c);
 }
 
 export function renderMacro() {
@@ -39,27 +42,38 @@ export function renderMacro() {
 function clusterIndexOfGame(matchId, side) {
   return S.profile.jungle.clusters.findIndex((c) => c.side === side && c.games.includes(matchId));
 }
-export const clusterHex = (i) => (i >= 0 && i < 3 ? CLUSTER_HEX[i] : OTHER_HEX);
+/** The most frequent path of each side, which the map stresses. The engine lists the clusters by frequency. */
+export function mainPaths(clusters) {
+  return ["blue", "red"].map((side) => clusters.findIndex((c) => c.side === side)).filter((i) => i >= 0).sort((a, b) => a - b);
+}
+/** The stressed paths get the first colours, the next frequent one the third; all others are grey. */
+function clusterHex(i) {
+  const clusters = S.profile.jungle.clusters;
+  const order = [...new Set([...mainPaths(clusters), ...clusters.keys()])];
+  return CLUSTER_HEX[order.indexOf(i)] ?? OTHER_HEX;
+}
 
 function visibleTracks() {
   const side = $("m-side").value;
   const view = tracksView();
+  const main = mainPaths(S.profile.jungle.clusters);
   const out = [];
-  const idx = S.trackIndex.tracks;
   let ci = 0;
-  for (const tr of idx) {
+  for (const tr of S.trackIndex.tracks) {
     const pts = view.subarray(tr.offset, tr.offset + tr.points * 2);
     if (tr.kind === "cluster") {
       const i = ci++;
-      if (side !== "both" && tr.side !== side) continue;
-      if (i >= MAX_PATHS && i !== S.hoverCluster) continue; // real teams vary: the rest is in the list, hover to see it
-      out.push({ kind: "cluster", i, pts, color: clusterHex(i), width: S.hoverCluster === i ? 5 : 3, alpha: S.hoverCluster < 0 || S.hoverCluster === i ? 1 : 0.35, ticks: true, label: tr.label, count: tr.count });
+      const hover = S.hoverCluster === i;
+      if (side !== "both" && tr.side !== side && !hover) continue;
+      if (i >= MAX_PATHS && !main.includes(i) && !hover) continue; // real teams vary: the rest is in the list, hover to see it
+      const strong = S.hoverCluster < 0 ? main.includes(i) : hover;
+      out.push({ kind: "cluster", i, pts, color: hover && clusterHex(i) === OTHER_HEX ? "#e6e6e6" : clusterHex(i), width: strong ? 4 : 2, alpha: strong ? 1 : 0.22, ticks: strong, strong, side: tr.side, label: tr.label, count: tr.count });
     } else if ($("m-games").checked && (side === "both" || tr.side === side)) {
       const i = clusterIndexOfGame(tr.label, tr.side);
-      out.unshift({ kind: "game", i, pts, color: clusterHex(i), width: 1, alpha: 0.35, label: tr.label, count: 1 });
+      out.push({ kind: "game", i, pts, color: clusterHex(i), width: 1, alpha: 0.35, label: tr.label, count: 1 });
     }
   }
-  return out;
+  return out.sort((a, b) => !!a.strong - !!b.strong); // the stressed ones on top
 }
 
 function drawMap() {
@@ -68,8 +82,9 @@ function drawMap() {
   if (S.layer === "paths") {
     const tracks = visibleTracks();
     map.render({ tracks });
-    legend = tracks.filter((x) => x.kind === "cluster").map((x) => `<span><i style="background:${x.color}"></i>${esc(x.label)} ×${x.count}</span>`).join("");
-    legend += `<span class="muted">○ 0:00 · ● 30 s · ▶ 4:00</span>`;
+    legend = tracks.filter((x) => x.strong).map((x) => `<span><i style="background:${x.color}"></i>${esc(t(`${x.side}_side`))}: ${esc(x.label)} ×${x.count}</span>`).join("");
+    legend += `<span class="muted">${esc(t("map_marks"))}</span>`;
+    if (S.hoverCluster < 0 && tracks.some((x) => x.kind === "cluster" && !x.strong)) legend += `<span class="muted">${esc(t("map_faint"))}</span>`;
   } else {
     const ramp = S.layer === "wards" ? RAMP_BLUE : RAMP_ORANGE;
     map.render({ heat: heatView(), peak: S.heatInfo.peak, ramp });
@@ -136,14 +151,15 @@ function renderInsights() {
 function renderClusters() {
   const cl = S.profile.jungle.clusters;
   $("m-clusters").innerHTML = cl.map((c, i) => `
-    <div class="cluster" data-i="${i}">
+    <div class="cluster" data-i="${i}" tabindex="0">
       <i style="background:${clusterHex(i)}"></i>
       <div>${esc(c.signature)}<div class="meta"><span class="dot ${c.side}"></span>${esc(t(c.side + "_side"))}${c.start_half ? " · " + esc(t(c.start_half + "side")) : ""}</div></div>
       <div class="num">${c.count}× <span class="muted">${pct(c.share)}</span></div>
     </div>`).join("");
   $("m-clusters").querySelectorAll(".cluster").forEach((el) => {
-    el.onmouseenter = () => { S.hoverCluster = Number(el.dataset.i); if (S.layer === "paths") drawMap(); };
-    el.onmouseleave = () => { S.hoverCluster = -1; if (S.layer === "paths") drawMap(); };
+    const show = (i) => { S.hoverCluster = i; if (S.layer === "paths") drawMap(); };
+    el.onmouseenter = el.onfocus = () => show(Number(el.dataset.i));
+    el.onmouseleave = el.onblur = () => show(-1);
   });
 }
 
@@ -199,7 +215,7 @@ export function onMapHover(ev) {
     const v = i >= 0 ? heatView()[i] : 0;
     if (v > 0) text = S.layer === "wards" ? t("tt_heat_w", { v: fmt(v, 2) }) : t("tt_heat_p", { v: fmt(v * 100, 2) });
   } else if (S.layer === "paths") {
-    let best = null, bd = 14;
+    let best = null, bd = 14 * map.k;
     for (const tr of visibleTracks()) {
       for (let k = 0; k < tr.pts.length; k += 2) {
         const [x, y] = map.toPx(tr.pts[k], tr.pts[k + 1]);

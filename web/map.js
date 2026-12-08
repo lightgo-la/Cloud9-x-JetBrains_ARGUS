@@ -28,16 +28,21 @@ function rampColor(ramp, v) {
 }
 
 export class Minimap {
-  constructor(canvas) {
+  /** `shown`: the width in CSS pixels at which the map will be seen, if the canvas itself is not on the page. */
+  constructor(canvas, shown = 0) {
+    this.shown = shown;
     this.c = canvas;
     this.ctx = canvas.getContext("2d");
     this.heatCanvas = document.createElement("canvas");
     this.heatCanvas.width = GRID;
     this.heatCanvas.height = GRID;
     this.base = null;
+    this.labels = null;
   }
 
   get w() { return this.c.width; }
+  /** Text and marks are given for a map seen at 640 px. They keep their size on a smaller one, down to 400 px. */
+  get k() { return this.w / Math.min(640, Math.max(400, this.shown || this.c.clientWidth || 640)); }
 
   toPx(x, y) {
     const s = this.w / MAP;
@@ -49,10 +54,18 @@ export class Minimap {
     return [px * s, (this.c.height - py) * s];
   }
 
-  buildBase() {
+  layer() {
     const b = document.createElement("canvas");
     b.width = this.c.width;
     b.height = this.c.height;
+    return b;
+  }
+
+  /** The ground, and the names that are drawn over paths and heat. */
+  buildBase() {
+    const b = this.layer();
+    const names = this.layer();
+    const n = names.getContext("2d");
     const g = b.getContext("2d");
     const P = (x, y) => this.toPx(x, y);
     const u = this.w / MAP;
@@ -88,8 +101,16 @@ export class Minimap {
     lane([[3600, 1150], [13750, 1150], [13750, 11300]]);
     lane([[3300, 3300], [11600, 11600]]);
     // Camps and pits.
-    g.font = `${Math.max(9, Math.round(this.w / 64))}px system-ui, sans-serif`;
-    g.textAlign = "center";
+    n.font = `600 ${11.5 * this.k}px system-ui, sans-serif`;
+    n.textAlign = "center";
+    n.lineJoin = "round";
+    n.lineWidth = 4 * this.k;
+    n.strokeStyle = "rgba(20, 20, 20, 0.85)";
+    const label = (text, x, y, color) => {
+      n.strokeText(text, x, y);
+      n.fillStyle = color;
+      n.fillText(text, x, y);
+    };
     for (const side of [0, 1]) {
       for (const [name, x0, y0] of BLUE_CAMPS) {
         const [x, y] = side ? [RIVER_SUM - x0, RIVER_SUM - y0] : [x0, y0];
@@ -98,26 +119,26 @@ export class Minimap {
         g.beginPath();
         g.arc(px, py, Math.max(3, this.w / 160), 0, Math.PI * 2);
         g.fill();
-        g.fillStyle = "#7a7a7a";
-        g.fillText(name, px, py - this.w / 90);
+        label(name, px, py - 10.5 * this.k, side ? "#d9a3a3" : "#a3c0e2");
       }
     }
     for (const [name, x, y] of [["Dragon", 9866, 4414], ["Baron", 5007, 10471]]) {
       const [px, py] = P(x, y);
       g.strokeStyle = "#8a8a8a";
-      g.lineWidth = 1.5;
+      g.lineWidth = 1.5 * this.k;
       g.beginPath();
       g.arc(px, py, 600 * u, 0, Math.PI * 2);
       g.stroke();
-      g.fillStyle = "#9c9c9c";
-      g.fillText(name, px, py + 600 * u + this.w / 55);
+      label(name, px, py + 600 * u + 14 * this.k, "#c9c9c9");
     }
     this.base = b;
+    this.labels = names;
+    this.builtFor = this.k;
   }
 
   // heat: Float32Array view over Wasm memory (length GRID*GRID, row 0 = top).
   render({ heat = null, peak = 0, ramp = RAMP_BLUE, tracks = [] } = {}) {
-    if (!this.base || this.base.width !== this.c.width) this.buildBase();
+    if (!this.base || this.base.width !== this.w || this.builtFor !== this.k) this.buildBase();
     const g = this.ctx;
     g.drawImage(this.base, 0, 0);
     if (heat && peak > 0) {
@@ -138,20 +159,22 @@ export class Minimap {
       g.drawImage(this.heatCanvas, 0, 0, this.w, this.c.height);
     }
     for (const tr of tracks) this.drawTrack(tr);
+    g.drawImage(this.labels, 0, 0);
+    for (const tr of tracks) if (tr.ticks) this.drawMinutes(tr);
   }
 
   drawTrack({ pts, color, width = 2, alpha = 1, ticks = false }) {
-    const g = this.ctx;
+    const g = this.ctx, k = this.k;
     const n = pts.length / 2;
     if (n < 2) return;
     g.save();
     g.globalAlpha = alpha;
     g.lineJoin = "round";
     g.lineCap = "round";
-    // 2px surface ring keeps overlapping paths separable.
+    // A dark ring keeps overlapping paths separable.
     for (const [stroke, w] of [["#191919", width + 3], [color, width]]) {
       g.strokeStyle = stroke;
-      g.lineWidth = w;
+      g.lineWidth = w * k;
       g.beginPath();
       for (let i = 0; i < n; i++) {
         const [x, y] = this.toPx(pts[2 * i], pts[2 * i + 1]);
@@ -160,31 +183,51 @@ export class Minimap {
       g.stroke();
     }
     if (ticks) {
-      // Dot every 30 s (6 samples at 5 s); start ring and end arrow.
-      g.fillStyle = color;
-      for (let i = 6; i < n - 1; i += 6) {
-        const [x, y] = this.toPx(pts[2 * i], pts[2 * i + 1]);
-        g.beginPath();
-        g.arc(x, y, 3, 0, Math.PI * 2);
-        g.fill();
-      }
       const [sx, sy] = this.toPx(pts[0], pts[1]);
-      g.strokeStyle = color;
-      g.lineWidth = 2;
+      g.lineWidth = 2.5 * k;
       g.beginPath();
-      g.arc(sx, sy, 6, 0, Math.PI * 2);
+      g.arc(sx, sy, 7 * k, 0, Math.PI * 2);
       g.stroke();
-      const [ax, ay] = this.toPx(pts[2 * n - 4], pts[2 * n - 3]);
+      // The arrow points where the path last moved: a jungler often stands still at the end.
       const [bx, by] = this.toPx(pts[2 * n - 2], pts[2 * n - 1]);
-      const ang = Math.atan2(by - ay, bx - ax);
-      if (Math.hypot(bx - ax, by - ay) > 0.5) {
+      for (let i = n - 2; i >= 0; i--) {
+        const [ax, ay] = this.toPx(pts[2 * i], pts[2 * i + 1]);
+        if (Math.hypot(bx - ax, by - ay) < 6 * k) continue;
+        const ang = Math.atan2(by - ay, bx - ax), len = 16 * k;
+        g.fillStyle = color;
+        g.strokeStyle = "#191919";
+        g.lineWidth = 2 * k;
         g.beginPath();
         g.moveTo(bx, by);
-        g.lineTo(bx - 10 * Math.cos(ang - 0.45), by - 10 * Math.sin(ang - 0.45));
-        g.lineTo(bx - 10 * Math.cos(ang + 0.45), by - 10 * Math.sin(ang + 0.45));
+        g.lineTo(bx - len * Math.cos(ang - 0.45), by - len * Math.sin(ang - 0.45));
+        g.lineTo(bx - len * Math.cos(ang + 0.45), by - len * Math.sin(ang + 0.45));
         g.closePath();
+        g.stroke();
         g.fill();
+        break;
       }
+    }
+    g.restore();
+  }
+
+  /** 1, 2, 3: where the path is after that many minutes (a point every 5 s). */
+  drawMinutes({ pts, color }) {
+    const g = this.ctx, k = this.k;
+    g.save();
+    g.font = `700 ${11 * k}px system-ui, sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.lineWidth = 2 * k;
+    for (let m = 1; 12 * m < pts.length / 2 - 1; m++) {
+      const [x, y] = this.toPx(pts[24 * m], pts[24 * m + 1]);
+      g.fillStyle = "#191919";
+      g.strokeStyle = color;
+      g.beginPath();
+      g.arc(x, y, 8 * k, 0, Math.PI * 2);
+      g.fill();
+      g.stroke();
+      g.fillStyle = "#fff";
+      g.fillText(String(m), x, y + 0.5 * k);
     }
     g.restore();
   }

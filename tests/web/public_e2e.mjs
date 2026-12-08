@@ -1,0 +1,153 @@
+// The public site as a stranger finds it: plain files without the ARGUS server, as on GitHub Pages.
+//   node tests/web/public_e2e.mjs
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import path from "node:path";
+import { EXAMPLES } from "../../web/examples.js";
+import { checker, launchEdge, ROOT } from "./cdp.mjs";
+
+const PORT = 18790, CDP_PORT = 9341;
+const C = checker();
+const check = C.check;
+const TYPES = { html: "text/html", js: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json", png: "image/png" };
+const site = createServer((req, res) => {
+  const { pathname } = new URL(req.url, "http://x");
+  if (req.method !== "GET") return res.writeHead(405).end(); // GitHub Pages answers like this
+  try {
+    const file = pathname === "/" ? "/index.html" : pathname;
+    const body = readFileSync(path.join(ROOT, "web", file));
+    res.writeHead(200, { "content-type": TYPES[file.split(".").pop()] ?? "text/plain" }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((r) => site.listen(PORT, "127.0.0.1", r));
+let browser;
+
+try {
+  browser = await launchEdge({ port: CDP_PORT, profile: "target/edge-public" });
+  const { send, ev, until, shot, open } = browser;
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  const asked = []; // dialogs
+  browser.on((m) => {
+    if (m.method !== "Page.javascriptDialogOpening") return;
+    asked.push(m.params.message);
+    send("Page.handleJavaScriptDialog", { accept: asked.length > 1 }); // the first one is declined
+  });
+  const visible = (id) => ev(`(() => { const e = document.getElementById("${id}"); return !!e && e.getClientRects().length > 0 })()`);
+  const text = (id) => ev(`document.getElementById("${id}").textContent`);
+  const click = (sel) => ev(`(document.querySelector(${JSON.stringify(sel)}).click(), true)`);
+  const tab = (name) => ev(`(window.__argus.switchTab("${name}"), true)`);
+  const url = `http://127.0.0.1:${PORT}/`;
+
+  check("the page opens without a server", !!(await open(url)));
+  check("the introduction is shown on the first visit", (await visible("intro")) && /League of Legends/.test(await text("intro-body")) && /made-up/.test(await text("intro-data")));
+  check("the footer links the source and carries the Riot notice", (await ev(`document.querySelector(".foot a").href`)).startsWith("https://github.com/") && /isn't endorsed by Riot Games/.test(await ev(`document.querySelector(".foot").textContent`)));
+  check("preview for shared links: description and an image that exists", await ev(`(async () => { const m = (p) => document.querySelector(\`meta[property="\${p}"]\`).content; const r = await fetch(m("og:image").split("/").pop()); const b = await createImageBitmap(await r.blob()); return document.querySelector('meta[name="description"]').content.length > 50 && b.width === 1200 && b.height === 630 })()`));
+
+  // The map stresses one path per side.
+  check("map legend names one path per side", await ev(`(() => { const s = [...document.querySelectorAll("#map-legend span")].map(e => e.textContent); return s.filter(x => x.startsWith("Blue side:")).length === 1 && s.filter(x => x.startsWith("Red side:")).length === 1 })()`), await text("map-legend"));
+  await ev(`(document.querySelectorAll(".cluster")[3].focus(), true)`);
+  check("a path chosen in the list by keyboard is the one shown", await ev(`(() => { const name = document.activeElement.children[1].firstChild.textContent; const s = [...document.querySelectorAll("#map-legend span:has(i)")].map(e => e.textContent); return s.length === 1 && s[0].includes(name) })()`));
+  await ev(`(document.activeElement.blur(), true)`);
+
+  // Nobody gets stuck in an empty step.
+  await tab("simulate");
+  check("simulate: an empty step offers to fill itself", await visible("sim-empty"));
+  await click("#sim-empty [data-fill]");
+  check("simulate: one click creates plans and compares them", (await ev(`document.querySelectorAll(".sim-card").length`)) === 4);
+  await tab("scenarios");
+  check("scenarios: the AI button says why it is off", (await ev(`document.getElementById("sc-ai").disabled`)) && (await visible("sc-ai-off")));
+  await ev(`(window.__argus.scenarios.reset(), true)`);
+  await click("#sc-empty [data-fill]");
+  check("scenarios: an empty step offers plans from the data", (await ev(`document.querySelectorAll(".sc-card").length`)) === 3);
+  await ev(`(window.__argus.scenarios.reset(), true)`);
+
+  // The demo asks before it replaces a draft, then fills everything.
+  await tab("draft");
+  await click("#d-apply-top");
+  await click("#intro-demo");
+  check("the demo asks before replacing a draft in progress", !!(await until(`!document.getElementById("intro-demo").disabled`)) && asked.length === 1);
+  check("declined: the draft is kept and no plans appear", (await ev(`window.__argus.S.draft.step`)) === 1 && (await ev(`window.__argus.scenarios.lib.length`)) === 0);
+  await ev(`(() => { const s = document.getElementById("g-them"); s.value = [...s.options].find(o => o.value && !["Team Azure", "Red Lynx"].includes(o.value)).value; s.onchange(); return true })()`);
+  await click("#intro-demo");
+  check("the demo fills all four steps", !!(await until(`window.__argus.S.draft.complete && window.__argus.scenarios.lib.length === 3 && window.__argus.scenarios.simOut && document.getElementById("intro-demo").hidden`, 30000)) && asked.length === 2);
+  check("the replaced draft can be brought back", await ev(`!document.getElementById("d-restore").hidden`));
+  check("the demo is about the sample matchup and starts at step 1", await ev(`window.__argus.S.team === "Red Lynx" && document.getElementById("tab-macro").classList.contains("on")`));
+  const guides = [];
+  for (const name of ["macro", "draft", "scenarios", "simulate"]) {
+    await tab(name);
+    guides.push(await text("intro-body"));
+  }
+  check("every step says what to look at", new Set(guides).size === 4 && guides.every((g) => g.length > 60 && !/[{}]|demo_/.test(g)));
+  await shot("public-demo.png");
+
+  // The example answers say what the demo shows. Their numbers are compared with the analysis itself.
+  const ctx = await ev(`Object.fromEntries(["macro", "draft", "scenarios", "simulate"].map(t => [t, window.__argus.assistContext(t)]))`);
+  const pct = (x, d = 0) => `${(x * 100).toFixed(d)}%`;
+  const signed = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x)}`;
+  const time = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+  const m = ctx.macro, j = m.jungle, f = m.late_game_formation, [us, them] = [ctx.draft.compositions.blue, ctx.draft.compositions.red];
+  const opp = ctx.scenarios.simulator_inputs.opponent, plans = ctx.simulate.results;
+  const row = (values) => `| ${values.join(" | ")} |`;
+  const facts = {
+    game_plan: [pct(f.one_three_one), f.snapshots.toLocaleString("en"), pct(f.grouped), m.dragon_vision.wards_per_window, m.dragon_vision.windows, m.dragon_vision.league_average_wards_per_window, pct(m.bot_laner.mid_after_14_rate), j.start_side.botside, j.first_gank_counts.top, time(j.mean_first_gank_s.top), j.level1_invades, m.games],
+    early_counter: [j.first_gank_counts.top, j.level1_invades, j.start_side.botside, time(j.mean_first_gank_s.top), j.first_gank_counts.mid, m.dragon_vision.wards_per_window],
+    win_cons: [...["cc", "tank", "side", "early"].map((k) => row([us.totals[k], them.totals[k]])), pct(us.physical_share), pct(f.one_three_one), ...["Maokai", "Gnar", "Tristana", "Aurora"].map((c) => (ctx.draft.picks.blue.includes(c) ? c : `${c} is not in the draft`))],
+    best_fit: [pct(opp.gank_share[0]), us.totals.cc + us.totals.tank, them.totals.cc + them.totals.tank, pct(opp.invade_rate), pct(opp.formation[0] + opp.formation[1])],
+    compare: [...["level1", "ganks", "objectives", "late_game"].map((p) => row(plans.slice(0, 3).map((r) => signed(r.gold_contribution_by_phase[p])))), row(plans.slice(0, 3).map((r) => pct(r.win_rate, 1))), `+${(Math.max(...plans.flatMap((r) => r.tuning_suggestions.map((g) => g.delta_win))) * 100).toFixed(1)}`],
+  };
+  for (const [key, values] of Object.entries(facts)) {
+    for (const lang of ["en", "ko"]) {
+      const missing = values.filter((v) => !EXAMPLES[key][lang].includes(String(v)));
+      check(`example “${key}” (${lang}) quotes the demo's numbers`, missing.length === 0, missing.join(", "));
+    }
+  }
+  check("every example is checked", Object.keys(EXAMPLES).every((k) => facts[k]));
+  const best = plans.slice(0, 3).flatMap((r, i) => r.tuning_suggestions.map((g) => ({ i, ...g }))).sort((a, b) => b.delta_win - a.delta_win)[0];
+  check("the claims behind the advice hold", j.first_gank_counts.mid === j.first_gank_counts.bot && m.bot_laner.lane_swap_rate === 0 && them.roles.some((r) => r.role === "top" && r.champion === "Fiora") && best.i === 0 && best.field === "first_gank" && best.value === "top" && ctx.scenarios.scenarios.filter((s) => s.plan.level1 === "defend").length === 1 && ctx.scenarios.scenarios[0].plan.level1 === "defend" && Math.max(...plans.slice(0, 3).map((r) => r.win_rate)) - Math.min(...plans.slice(0, 3).map((r) => r.win_rate)) <= 0.0051);
+
+  // The AI panel shows them, marked as examples, and never an error.
+  await ev(`(window.__argus.setAssistOpen(true), true)`);
+  for (const name of ["macro", "draft", "scenarios", "simulate"]) {
+    await tab(name);
+    const n = await ev(`document.querySelectorAll("#assist-quick [data-q]").length`);
+    await click("#assist-quick [data-q]");
+    check(`AI panel (${name}): ${n} example question(s), answered and marked`, n > 0 && await ev(`(() => { const a = document.querySelector("#assist-msgs-${name} .msg.ai"); return a.querySelector(".badge").textContent === "Example answer" && /Not a live AI answer/.test(a.textContent) && a.querySelector(".body").textContent.length > 200 })()`));
+  }
+  check("AI panel: own questions are off, with the reason", await ev(`document.getElementById("assist-input").disabled && document.getElementById("assist-send").disabled && /own computer/.test(document.getElementById("assist-input").placeholder)`));
+  check("AI panel: no error anywhere", (await ev(`document.querySelectorAll(".msg.error, #error:not([hidden])").length`)) === 0);
+  check("examples do not enter a conversation", await ev(`Object.values(window.__argus.assist.conv).every(c => c.history.length === 0)`));
+  await ev(`(window.__argus.setAssistOpen(false), true)`);
+
+  // Korean, a repeated demo, and the next visit.
+  await click("#lang");
+  check("Korean: introduction, footer and guide", /[가-힣]/.test(await text("intro-body")) && /승인을 받지 않았으며/.test(await ev(`document.querySelector(".foot").textContent`)));
+  await click("#intro-open");
+  check("“About” brings the introduction back", (await visible("intro-demo")) && /피어리스/.test(await text("intro-body")));
+  await click("#intro-demo");
+  await until(`document.getElementById("intro-demo").hidden`, 30000);
+  check("a second demo does not pile up plans", (await ev(`window.__argus.scenarios.lib.length`)) === 3);
+  await click("#intro-close");
+  await send("Page.reload");
+  await until(`document.body.dataset.ready === "1" && !document.getElementById("intro-demo").disabled`, 30000);
+  check("closed stays closed on the next visit", !(await visible("intro")));
+  check("the demo's draft and plans are still there", await ev(`window.__argus.S.draft.complete && window.__argus.scenarios.lib.length === 3`));
+
+  // Phone.
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await click("#intro-open");
+  check("phone: introduction and footer fit", await ev(`document.documentElement.scrollWidth <= 390 && [...document.querySelectorAll("#intro, .foot")].every(e => e.getBoundingClientRect().right <= 391)`));
+  // 11.5 px at 640 px of width; on a phone the text must not shrink with the map.
+  const size = () => ev(`(() => { const c = document.getElementById("map"); return parseFloat(getComputedStyle(c).width) / c.width * window.__argus.map.k * 11.5 })()`);
+  check("phone: names on the map stay readable", (await until(`window.__argus.map.builtFor === window.__argus.map.k`)) && (await size()) >= 9, `${(await size()).toFixed(1)} px`);
+  await shot("public-phone.png");
+  check("no console errors", browser.consoleErrors.length === 0, browser.consoleErrors.join(" | "));
+} catch (e) {
+  check("test ran to the end", false, e.stack);
+} finally {
+  browser?.close();
+  site.close();
+}
+console.log(C.failures ? `${C.failures} FAILED` : "ALL PASSED");
+process.exit(C.failures ? 1 : 0);

@@ -43,12 +43,14 @@ try {
   const start = await state();
   check("samples loaded", start.matches === names.length && start.synthetic, JSON.stringify(start));
 
+  check("the introduction calls the samples samples", await browser.ev(`!document.getElementById("intro-data").hidden`));
   const bad = await upload("bad.json", "broken.json");
   check("unreadable files: samples, teams and label stay", bad.matches === start.matches && bad.us === start.us && bad.them === start.them && bad.saved === start.saved && bad.label === start.label && bad.synthetic, JSON.stringify(bad));
   check("every unreadable file is named in the error", bad.error.includes("bad.json") && bad.error.includes("broken.json"), bad.error);
 
   const mixed = await upload("bad.json", "good1.json");
   check("a readable file replaces the samples, the unreadable one is reported", mixed.matches === 1 && !mixed.synthetic && mixed.us !== "" && mixed.error.includes("bad.json") && !mixed.error.includes("good1.json"), JSON.stringify(mixed));
+  check("the introduction no longer speaks of samples", await browser.ev(`document.getElementById("intro-data").hidden`));
 
   const more = await upload("good2.json");
   check("later files are added and the old error is cleared", more.matches === 2 && more.error === "", JSON.stringify(more));
