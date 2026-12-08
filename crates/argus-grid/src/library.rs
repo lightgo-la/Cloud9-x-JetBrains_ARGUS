@@ -54,8 +54,7 @@ pub struct Index {
 pub const NOTICE: &str = "Match data (c) GRID eSports GmbH and Riot Games, Inc.; licensed for the hackathon project only. Do not publish or commit.";
 
 /// One row per line, `"` quoting, no line breaks inside fields — what the data repository contains.
-fn csv(path: &Path) -> Result<Vec<HashMap<String, String>>, String> {
-    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+fn csv(text: &str) -> Vec<Row> {
     let split = |line: &str| {
         let (mut out, mut cur, mut quoted) = (Vec::new(), String::new(), false);
         let mut chars = line.chars().peekable();
@@ -75,7 +74,36 @@ fn csv(path: &Path) -> Result<Vec<HashMap<String, String>>, String> {
     };
     let mut lines = text.lines();
     let head = split(lines.next().unwrap_or_default().trim_start_matches('\u{feff}'));
-    Ok(lines.filter(|l| !l.is_empty()).map(|l| head.iter().cloned().zip(split(l)).collect()).collect())
+    lines.filter(|l| !l.is_empty()).map(|l| head.iter().cloned().zip(split(l)).collect()).collect()
+}
+
+type Row = HashMap<String, String>;
+
+fn get(r: &Row, k: &str) -> String {
+    r.get(k).cloned().unwrap_or_default()
+}
+
+/// The lists of the hackathon repository: which series there are, the names of the teams and which games count.
+pub struct Lists {
+    series: Vec<Row>,
+    teams: Vec<Row>,
+    games: Vec<Row>,
+}
+
+impl Lists {
+    /// Where they are, in the order of `new`.
+    pub const FILES: [&str; 3] = ["lol/series.csv", "meta/teams.csv", "meta/games.csv"];
+
+    /// From the text of the three files.
+    pub fn new(series: &str, teams: &str, games: &str) -> Lists {
+        let lol = |text: &str| csv(text).into_iter().filter(|r| get(r, "title") == "lol").collect();
+        Lists { series: csv(series), teams: lol(teams), games: lol(games) }
+    }
+
+    /// The feed of every series, relative to the repository.
+    pub fn feeds(&self) -> Vec<String> {
+        self.series.iter().map(|r| get(r, "file")).collect()
+    }
 }
 
 pub struct Corpus {
@@ -90,41 +118,49 @@ pub struct Corpus {
 
 /// Reads the LoL part of the hackathon repository: valid, finished games, oldest first.
 pub fn read_corpus(data: &Path) -> Result<Corpus, String> {
-    let series = csv(&data.join("lol/series.csv"))?;
-    let get = |r: &HashMap<String, String>, k: &str| r.get(k).cloned().unwrap_or_default();
-    let lol = |file: &str| -> Result<Vec<HashMap<String, String>>, String> { Ok(csv(&data.join(file))?.into_iter().filter(|r| get(r, "title") == "lol").collect()) };
-    let mut team_names: HashMap<String, String> = lol("meta/teams.csv")?.iter().map(|r| (get(r, "team_id"), get(r, "name"))).collect();
-    // Two ids may share a name.
-    let mut seen: HashMap<String, usize> = HashMap::new();
-    let mut ids: Vec<String> = team_names.keys().cloned().collect();
-    ids.sort();
-    for id in ids {
-        let n = seen.entry(team_names[&id].clone()).or_default();
-        *n += 1;
-        if *n > 1 {
-            let name = format!("{} ({n})", team_names[&id]);
-            team_names.insert(id, name);
-        }
-    }
-    let valid: HashMap<String, bool> = lol("meta/games.csv")?.iter().map(|r| (get(r, "game_id"), get(r, "session_valid") == "True" && get(r, "finished") == "True")).collect();
-    let files: Vec<PathBuf> = series.iter().map(|r| data.join(get(r, "file"))).collect();
-    let (all, mut skipped) = read_files(&files);
-    let mut games = Vec::with_capacity(all.len());
-    for g in all {
-        if valid.get(&g.id).copied().unwrap_or(false) && g.winner.is_some() {
-            games.push(g);
-        } else {
-            skipped.push(format!("{}: not a valid finished game", match_id(&g)));
-        }
-    }
-    games.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.number.cmp(&b.number)));
-    let votes = Votes::count(&games);
-    let roles = games.iter().map(|g| votes.roles(g)).collect();
-    let events = series.iter().map(|r| (get(r, "series_id"), get(r, "event"))).collect();
-    Ok(Corpus { games, roles, team_names, events, skipped })
+    let text = |file: &str| {
+        let path = data.join(file);
+        fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let [series, teams, games] = Lists::FILES;
+    let lists = Lists::new(&text(series)?, &text(teams)?, &text(games)?);
+    let files: Vec<PathBuf> = lists.feeds().iter().map(|f| data.join(f)).collect();
+    let (games, errors) = read_files(&files);
+    Ok(Corpus::new(&lists, games, errors))
 }
 
 impl Corpus {
+    /// From the games of all feeds, in the order of the feeds. `skipped`: what could not be read.
+    pub fn new(lists: &Lists, all: Vec<Game>, mut skipped: Vec<String>) -> Corpus {
+        let mut team_names: HashMap<String, String> = lists.teams.iter().map(|r| (get(r, "team_id"), get(r, "name"))).collect();
+        // Two ids may share a name.
+        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut ids: Vec<String> = team_names.keys().cloned().collect();
+        ids.sort();
+        for id in ids {
+            let n = seen.entry(team_names[&id].clone()).or_default();
+            *n += 1;
+            if *n > 1 {
+                let name = format!("{} ({n})", team_names[&id]);
+                team_names.insert(id, name);
+            }
+        }
+        let valid: HashMap<String, bool> = lists.games.iter().map(|r| (get(r, "game_id"), get(r, "session_valid") == "True" && get(r, "finished") == "True")).collect();
+        let mut games = Vec::with_capacity(all.len());
+        for g in all {
+            if valid.get(&g.id).copied().unwrap_or(false) && g.winner.is_some() {
+                games.push(g);
+            } else {
+                skipped.push(format!("{}: not a valid finished game", match_id(&g)));
+            }
+        }
+        games.sort_by(|a, b| a.started_at.cmp(&b.started_at).then(a.number.cmp(&b.number)));
+        let votes = Votes::count(&games);
+        let roles = games.iter().map(|g| votes.roles(g)).collect();
+        let events = lists.series.iter().map(|r| (get(r, "series_id"), get(r, "event"))).collect();
+        Corpus { games, roles, team_names, events, skipped }
+    }
+
     pub fn team<'a>(&'a self, game: &'a Game, side: Side) -> &'a str {
         let t = &game.teams[side.index()];
         self.team_names.get(&t.id).map(String::as_str).unwrap_or(&t.name)
@@ -154,9 +190,16 @@ pub fn inside_repository(path: &Path) -> Option<PathBuf> {
 pub fn write(corpus: &Corpus, out: &Path, since: &str) -> Result<Index, String> {
     let dir = out.join("games");
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let io = |p: &Path, text: String| fs::write(p, text).map_err(|e| format!("{}: {e}", p.display()));
+    files(corpus, since, |name, text| {
+        let path = out.join(name);
+        fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+    })
+}
+
+/// The files of the library, one after the other: `put(path relative to the library, text)`. The index comes last, so an unfinished library has none.
+pub fn files(corpus: &Corpus, since: &str, mut put: impl FnMut(&str, &str) -> Result<(), String>) -> Result<Index, String> {
     // Belt and braces: should the folder ever end up inside a repository, git ignores it.
-    io(&out.join(".gitignore"), "*\n".into())?;
+    put(".gitignore", "*\n")?;
     let mut games = Vec::new();
     for (g, roles) in corpus.games.iter().zip(&corpus.roles).filter(|(g, _)| g.started_at.as_str() >= since) {
         let names = [corpus.team(g, Side::Blue), corpus.team(g, Side::Red)];
@@ -164,7 +207,7 @@ pub fn write(corpus: &Corpus, out: &Path, since: &str) -> Result<Index, String> 
         let doc = serde_json::to_string(&to_doc(g, roles, names, event)).map_err(|e| e.to_string())?;
         let id = match_id(g);
         games.push(IndexGame { id: id.clone(), date: g.started_at.chars().take(10).collect(), event: event.into(), patch: g.patch.clone(), number: g.number, teams: names.map(String::from), winner: g.winner, bytes: doc.len() });
-        io(&dir.join(format!("{id}.json")), doc)?;
+        put(&format!("games/{id}.json"), &doc)?;
     }
     games.reverse();
     let mut teams: BTreeMap<&str, (usize, usize, &str)> = BTreeMap::new();
@@ -178,7 +221,7 @@ pub fn write(corpus: &Corpus, out: &Path, since: &str) -> Result<Index, String> 
     let mut teams: Vec<IndexTeam> = teams.into_iter().map(|(name, (games, games_2026, last))| IndexTeam { name: name.into(), games, games_2026, last: last.into() }).collect();
     teams.sort_by(|a, b| b.last.cmp(&a.last).then(b.games.cmp(&a.games)));
     let index = Index { format: "argus-library/v1", source: "GRID", notice: NOTICE, teams, games };
-    io(&out.join("meta.json"), serde_json::to_string(&draft_meta(corpus, since)).map_err(|e| e.to_string())?)?;
-    io(&out.join("index.json"), serde_json::to_string(&index).map_err(|e| e.to_string())?)?;
+    put("meta.json", &serde_json::to_string(&draft_meta(corpus, since)).map_err(|e| e.to_string())?)?;
+    put("index.json", &serde_json::to_string(&index).map_err(|e| e.to_string())?)?;
     Ok(index)
 }

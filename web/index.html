@@ -72,6 +72,17 @@
             <p id="lib-status" class="small muted" role="status"></p>
             <p class="small muted" data-i18n="lib_notice"></p>
           </section>
+          <details id="imp" class="imp" hidden>
+            <summary id="imp-title"></summary>
+            <p class="small" data-i18n="imp_what"></p>
+            <p class="small"><a id="imp-source" target="_blank" rel="noopener" data-i18n="imp_get"></a></p>
+            <div id="imp-found"></div>
+            <p id="imp-none" class="small muted" data-i18n="imp_none"></p>
+            <form id="imp-form"><label><span data-i18n="imp_dir"></span><input id="imp-dir" type="text" spellcheck="false" autocomplete="off"></label><button id="imp-start" data-i18n="imp_start"></button></form>
+            <progress id="imp-bar" hidden data-i18n-label="imp_bar"></progress>
+            <p id="imp-status" class="small" role="status"></p>
+            <button id="imp-stop" type="button" class="ghost" hidden data-i18n="imp_stop"></button>
+          </details>
           <label class="file"><span data-i18n="load_files"></span><input id="m-files" type="file" accept=".json,application/json" multiple></label>
           <p class="small muted" data-i18n="load_hint"></p>
           <button id="m-reset" class="ghost" data-i18n="reset_samples"></button>

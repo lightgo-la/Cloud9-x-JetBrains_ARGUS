@@ -1,0 +1,22 @@
+[package]
+name = "argus-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The GRID import as a second Wasm file for the local server, so that it needs no Rust"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde_json.workspace = true
+wasm-bindgen = "=0.2.130"
+argus-grid.workspace = true
+
+[dev-dependencies]
+argus-domain.workspace = true
+argus-sim.workspace = true
+draft-core.workspace = true
+
+[lints]
+workspace = true

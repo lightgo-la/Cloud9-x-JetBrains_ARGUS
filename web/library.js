@@ -2,6 +2,7 @@
 // it — no import, or a plain static host — nothing of this is shown.
 import { t } from "./i18n.js";
 import { $, esc } from "./dom.js";
+import { initImport, relabelImport } from "./importer.js";
 
 const PARALLEL = 6;
 let index = null;
@@ -44,6 +45,7 @@ function renderCount() {
 }
 
 export function relabelLibrary() {
+  relabelImport();
   if (!index) return;
   const keep = { us: $("lib-us").value, them: $("lib-them").value };
   const options = (value) => index.teams.map((x) => `<option value="${esc(x.name)}"${x.name === value ? " selected" : ""}>${esc(x.name)} · ${esc(t("games_n", { n: x.games }))}</option>`).join("");
@@ -79,17 +81,26 @@ export async function initLibrary(opts) {
   onLoad = opts.onLoad;
   $("lib-load").onclick = () => load().catch(opts.showError);
   for (const id of ["lib-us", "lib-them", "lib-n", "lib-season"]) $(id).onchange = renderCount;
+  if (!(await readIndex())) return; // static host
+  // A new library also has new draft statistics.
+  initImport({ showError: opts.showError, onDone: () => Promise.all([readIndex(), opts.onImport()]) });
+}
+
+/** Shows the library if there is one. False if there is no ARGUS server. */
+async function readIndex() {
   try {
     const j = JSON.parse(await getText("/api/library"));
-    if (j.format !== "argus-library/v1" || !Array.isArray(j.games) || !j.teams?.length) return;
+    if (j.format !== "argus-library/v1" || !Array.isArray(j.games) || !j.teams?.length) return true;
     index = j;
   } catch {
-    return; // static host
+    return false;
   }
-  const us = index.teams.find((x) => /cloud9/i.test(x.name)) ?? index.teams[0];
-  const them = index.teams.find((x) => x !== us);
+  const has = (name) => index.teams.find((x) => x.name === name);
+  const us = has($("lib-us").value) ?? index.teams.find((x) => /cloud9/i.test(x.name)) ?? index.teams[0];
+  const them = [has($("lib-them").value), ...index.teams].find((x) => x && x !== us);
   $("lib-us").innerHTML = `<option value="${esc(us.name)}" selected></option>`;
   $("lib-them").innerHTML = `<option value="${esc(them?.name ?? "")}" selected></option>`;
   $("lib").hidden = false;
   relabelLibrary();
+  return true;
 }

@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const EDGE = process.env.EDGE ?? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
 export const SHOTS = path.join(ROOT, "target/shots");
+/** What runs the server: ARGUS_EXE=target/exe/ARGUS.exe tests the packed program instead. */
+export const SERVER = process.env.ARGUS_EXE ? [path.resolve(process.env.ARGUS_EXE), []] : [process.execPath, [path.join(ROOT, "server/server.mjs")]];
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** PASS/FAIL lines and a failure count. */
@@ -35,8 +37,8 @@ export function startServer(port, env = {}) {
   mkdirSync(home, { recursive: true });
   const clean = { ...process.env };
   for (const k of Object.keys(clean)) if (/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE)_/.test(k)) delete clean[k];
-  const full = { ...clean, PORT: String(port), HOME: home, USERPROFILE: home, APPDATA: path.join(home, "roaming"), LOCALAPPDATA: path.join(home, "local"), XDG_CONFIG_HOME: path.join(home, "config"), ARGUS_LOCAL_CONFIG: path.join(ROOT, `target/e2e-local-${port}.json`), ...env };
-  const p = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env: full, stdio: ["ignore", "pipe", "pipe"] });
+  const full = { ...clean, ARGUS_NO_OPEN: "1", PORT: String(port), HOME: home, USERPROFILE: home, APPDATA: path.join(home, "roaming"), LOCALAPPDATA: path.join(home, "local"), XDG_CONFIG_HOME: path.join(home, "config"), ARGUS_LOCAL_CONFIG: path.join(ROOT, `target/e2e-local-${port}.json`), ...env };
+  const p = spawn(...SERVER, { env: full, stdio: ["ignore", "pipe", "pipe"] });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`server on ${port} did not start in 20 s`)), 20000);
     p.stdout.on("data", (d) => {

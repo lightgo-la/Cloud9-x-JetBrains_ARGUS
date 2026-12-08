@@ -135,3 +135,17 @@ The figures describe the drawing; nothing the app calculates depends on them.
 
 `tests/web/other_browsers.mjs` goes through the main path (demo, all four steps, watching a game, chart, language, report, files, reload, phone) in Firefox 159 and WebKit 27.2
 (the engine of Safari) on Windows: 22 checks each, all passed, with the same draft and win estimates as in Edge. A real Safari on a Mac or iPhone was not tested.
+
+## Addition: one program, and professional games without a command line
+
+`server/build-exe.mjs` packs Node, server, page and import into one file; the data menu reads the hackathon data. Checked on Windows:
+
+* **Same result:** the import in Wasm (`argus-import`) writes the library of all 1,697 games byte for byte like `argus import`, in about 10 s instead of 5 s (24 threads of CPU, 8 used).
+* **Nothing needed:** the program started in an empty folder with an empty `PATH`, read the data and served the page; seven browser suites and the import tests also pass with it
+  (`ARGUS_EXE=target/exe/ARGUS.exe`).
+* **Nothing lost:** failed and cancelled imports leave the old library; a folder with other files is refused (`tests/server/import.test.mjs`).
+* **Found by repeating the tests:** a cancel in the first moments of an import was ignored. It now counts from the start (tested at six moments).
+
+Also: the replay has a test that gives its first frame a time from before the click, which is what stopped it on the public site on 2026-12-08; it fails with the old code.
+
+Not checked: the programs for macOS and Linux outside the workflow. The programs are not signed, so Windows and macOS warn before the first start.

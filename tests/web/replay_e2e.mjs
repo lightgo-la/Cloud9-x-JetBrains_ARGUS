@@ -96,6 +96,21 @@ try {
   check("as many wards as the plan and the opponent's habit say", wards.plan === { low: 2, medium: 4, high: 7 }[wards.vision] && wards.theirs.every((w) => w === Math.round(wards.habit)), JSON.stringify(wards));
   await shot("replay.png");
 
+  // ---- the first frame after a click can carry a time from before it: this once stopped the replay at 0:00 with an error
+  await jump(0);
+  const early = await call(async () => {
+    const real = window.requestAnimationFrame, seen = [];
+    let first = true;
+    window.requestAnimationFrame = (f) => real((now) => { const t = first ? now - 5000 : now; first = false; f(t); seen.push(window.__argus.replay.time); });
+    document.getElementById("rp-play").click();
+    await new Promise((r) => setTimeout(r, 500));
+    window.requestAnimationFrame = real;
+    const out = { least: Math.min(...seen), last: seen.at(-1), playing: window.__argus.replay.playing };
+    if (out.playing) document.getElementById("rp-play").click();
+    return out;
+  });
+  check("Play starts also when the first frame is older than the click", early.least >= 0 && early.last > 0 && early.playing, JSON.stringify(early));
+
   // ---- playing
   await jump(100);
   await choose("rp-speed", "60");

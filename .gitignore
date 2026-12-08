@@ -1,5 +1,6 @@
 /target
 /web/pkg
+/server/pkg
 /server/node_modules
 /server/.argus-local.json
 /.idea/

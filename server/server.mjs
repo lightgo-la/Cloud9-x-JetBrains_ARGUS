@@ -8,26 +8,27 @@
 // A key entered in Settings lives in this process only, unless "remember" is ticked: then it is saved
 // to the settings folder of this user (config.mjs), outside the project. The server only listens on 127.0.0.1 and
 // only answers same-origin JSON requests, so other websites cannot spend the key.
+import { spawn } from "node:child_process";
 import http from "node:http";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic, { AnthropicError, CredentialsError } from "@anthropic-ai/sdk";
+import { packed, page } from "./assets.mjs";
 import { SYSTEM, userTurn, withContextBreakpoint } from "./assist-prompt.mjs";
 import { SCENARIO_SCHEMA, scenarioRequest, validateScenarios } from "./scenario-prompt.mjs";
 import { brokenEnvKey, claudeProfile, envKey, forget, load, save } from "./config.mjs";
+import * as importer from "./import.mjs";
 import { billed, costUsd, ScenarioStream, UsageMeter } from "./pricing.mjs";
 import { findModel, forClaude, knownModel, knownProvider, MODELS, modelsOf, openStream, ProviderError, PROVIDERS, roughTokens } from "./providers.mjs";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WEB = path.resolve(process.env.ARGUS_WEB_ROOT ?? path.join(HERE, "..", "web"));
 const HOST = "127.0.0.1";
-const PORT = Number(process.env.PORT ?? 8765);
+let port = Number(process.env.PORT ?? 8765);
 const DEFAULT_MODEL = knownModel(process.env.ARGUS_MODEL) ? process.env.ARGUS_MODEL : "claude-opus-5-5";
-// Written by `argus import` from licensed data: served to this computer only, never part of web/.
+// Written by `argus import` or the import of the data menu (import.mjs) from licensed data: served to this computer only, never part of web/.
 const LIBRARY = path.resolve(process.env.ARGUS_LIBRARY ?? path.join(os.homedir(), ".argus-lol", "library"));
 const MAX_BODY = 2 * 1024 * 1024; // a conversation replays every context it was asked about
 const MAX_CONTEXT = 200 * 1024;
@@ -162,7 +163,7 @@ function sendJson(res, status, obj) {
 /** Blocks cross-site requests and DNS rebinding: Host must be this server, Origin (if sent) must match it. */
 function sameOrigin(req) {
   const host = req.headers.host ?? "";
-  const allowedHosts = [`${HOST}:${PORT}`, `localhost:${PORT}`];
+  const allowedHosts = [`${HOST}:${port}`, `localhost:${port}`];
   if (!allowedHosts.includes(host)) return false;
   const origin = req.headers.origin;
   if (origin && origin !== `http://${host}`) return false;
@@ -549,19 +550,42 @@ async function library(req, res, rest) {
   }
 }
 
+/** /api/import: GET tells what can be imported and how it goes; POST `{"dir"}` starts, `{"cancel": true}` stops. */
+async function importGames(req, res) {
+  if (!(await importer.available())) return sendJson(res, 200, { available: false });
+  // Looking for copies of the data takes a moment: only when asked, not with every look at the progress.
+  const view = async (search) => ({ available: true, source: importer.SOURCE, ...importer.status(), library: await importer.libraryInfo(LIBRARY), ...(search ? { folders: await importer.findData() } : {}) });
+  if (req.method === "GET") return sendJson(res, 200, await view(new URL(req.url, "http://x").searchParams.has("search")));
+  if (req.method !== "POST") return sendJson(res, 405, { error: "GET or POST only" });
+  const body = await readJson(req, res);
+  if (body === undefined) return;
+  if (body?.cancel === true) {
+    importer.cancel();
+    return sendJson(res, 200, await view());
+  }
+  const dir = typeof body?.dir === "string" && body.dir.length <= 1000 && !body.dir.includes("\0") ? importer.cleanPath(body.dir) : "";
+  if (!dir) return sendJson(res, 400, { error: "dir must name a folder", kind: "not_found" });
+  try {
+    await importer.begin(dir, LIBRARY);
+  } catch (e) {
+    return sendJson(res, e.kind === "busy" ? 409 : 400, { error: e.message, kind: e.kind ?? "disk" });
+  }
+  console.log(`import: reading ${dir}`);
+  return sendJson(res, 202, await view());
+}
+
 // ------------------------------------------------------------------ static files
 
 const COMPRESSIBLE = new Set([".html", ".js", ".mjs", ".css", ".json", ".wasm", ".svg"]);
 const zip = promisify(gzip);
-const zipped = new Map(); // file -> { mtime, data }
+const zipped = new Map(); // name -> { version, data }
 
-async function body(file, st, accept) {
-  const raw = () => readFile(file);
-  if (!COMPRESSIBLE.has(path.extname(file).toLowerCase()) || st.size < 1024 || !/\bgzip\b/.test(accept ?? "")) return { data: await raw() };
-  const hit = zipped.get(file);
-  if (hit?.mtime === st.mtimeMs) return { data: hit.data, encoding: "gzip" };
-  const data = await zip(await raw());
-  zipped.set(file, { mtime: st.mtimeMs, data });
+async function body(file, accept) {
+  if (!COMPRESSIBLE.has(path.extname(file.name).toLowerCase()) || file.size < 1024 || !/\bgzip\b/.test(accept ?? "")) return { data: await file.read() };
+  const hit = zipped.get(file.name);
+  if (hit?.version === file.version) return { data: hit.data, encoding: "gzip" };
+  const data = await zip(await file.read());
+  zipped.set(file.name, { version: file.version, data });
   return { data, encoding: "gzip" };
 }
 
@@ -573,14 +597,13 @@ async function serveStatic(req, res) {
     return sendJson(res, 400, { error: "bad path" });
   }
   if (rel.endsWith("/")) rel += "index.html";
-  const file = path.resolve(WEB, "." + rel);
-  if (file !== WEB && !file.startsWith(WEB + path.sep)) return sendJson(res, 403, { error: "forbidden" });
+  const file = await page(rel);
+  if (file === false) return sendJson(res, 403, { error: "forbidden" });
+  if (!file) return sendJson(res, 404, { error: "not found" });
   try {
-    const st = await stat(file);
-    if (!st.isFile()) throw new Error("not a file");
-    const { data, encoding } = await body(file, st, req.headers["accept-encoding"]);
+    const { data, encoding } = await body(file, req.headers["accept-encoding"]);
     res.writeHead(200, {
-      "content-type": MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream", "cache-control": "no-cache", vary: "accept-encoding",
+      "content-type": MIME[path.extname(file.name).toLowerCase()] ?? "application/octet-stream", "cache-control": "no-cache", vary: "accept-encoding",
       "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "x-frame-options": "DENY", // the rest of the policy is in index.html
       ...(encoding ? { "content-encoding": encoding } : {}),
     });
@@ -597,7 +620,7 @@ export const server = http.createServer(async (req, res) => {
     // that the connection closes cleanly.
     if (url.pathname.startsWith("/api/") && !sameOrigin(req)) return req.resume(), sendJson(res, 403, { error: "cross-origin requests are not allowed" });
     if (url.pathname === "/api/assist/status") {
-      return sendJson(res, 200, { available: provider() !== "anthropic" || !!client, provider: PROVIDERS[provider()].name, model: settings.model, credentials: credentialSource(), error: provider() === "anthropic" ? clientError : null });
+      return sendJson(res, 200, { app: "argus", available: provider() !== "anthropic" || !!client, provider: PROVIDERS[provider()].name, model: settings.model, credentials: credentialSource(), error: provider() === "anthropic" ? clientError : null });
     }
     if (url.pathname === "/api/settings") {
       if (req.method === "GET") return sendJson(res, 200, settingsView());
@@ -612,6 +635,7 @@ export const server = http.createServer(async (req, res) => {
       if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" });
       return await scenarios(req, res);
     }
+    if (url.pathname === "/api/import") return await importGames(req, res);
     if (url.pathname === "/api/library" || url.pathname.startsWith("/api/library/")) return await library(req, res, url.pathname.slice("/api/library".length));
     if (url.pathname === "/api/assist") {
       if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" });
@@ -626,18 +650,59 @@ export const server = http.createServer(async (req, res) => {
   }
 });
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  server.on("error", (e) => {
-    if (e.code !== "EADDRINUSE") throw e;
-    console.error(`Port ${PORT} is already in use: ARGUS may be running already (http://${HOST}:${PORT}). Otherwise choose another one, e.g. PORT=8766.`);
+// ------------------------------------------------------------------ start
+
+const listen = (p) => new Promise((resolve, reject) => server.once("error", reject).listen(p, HOST, () => resolve(server.off("error", reject))));
+
+/** Is the program that has this port an ARGUS? */
+async function argusOn(p) {
+  try {
+    const r = await fetch(`http://${HOST}:${p}/api/assist/status`, { signal: AbortSignal.timeout(2000) });
+    return (await r.json()).app === "argus";
+  } catch {
+    return false;
+  }
+}
+
+function openBrowser(url) {
+  if (process.env.ARGUS_NO_OPEN) return;
+  const [command, ...args] = process.platform === "win32" ? ["rundll32", "url.dll,FileProtocolHandler", url] : [process.platform === "darwin" ? "open" : "xdg-open", url];
+  spawn(command, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref(); // the address is in the window, too
+}
+
+/** `program`: started with a double click, so it opens the browser and looks for a free port itself. Returns false if it need not stay. */
+export async function start({ program = false } = {}) {
+  const wanted = port;
+  for (;;) {
+    try {
+      await listen(port);
+      break;
+    } catch (e) {
+      if (e.code !== "EADDRINUSE" && e.code !== "EACCES") throw e;
+      const url = `http://${HOST}:${port}`;
+      if (program && (await argusOn(port))) {
+        console.log(`ARGUS is running already: ${url}`);
+        openBrowser(url);
+        return false;
+      }
+      if (!program || process.env.PORT || port === wanted + 9) throw new Error(`Port ${port} is already in use: ARGUS may be running already (${url}). Otherwise choose another one, e.g. PORT=${port + 1}.`);
+      port++;
+    }
+  }
+  const cred = credentialSource();
+  console.log(`ARGUS on http://${HOST}:${port}  (model ${settings.model}; credentials: ${cred ?? "none found — enter an API key in Settings (⚙)"})`);
+  if (port !== wanted) console.log(`  note: another program uses port ${wanted}. Work saved under that address is not shown under this one.`);
+  // The SDK honours these from the environment; say so, so a proxy or injected header is never a surprise.
+  for (const id of Object.keys(PROVIDERS)) if (brokenEnvKey(id)) console.log(`  note: ${brokenEnvKey(id)} is ignored — it contains characters that no API key has`);
+  for (const p of Object.values(PROVIDERS)) if (process.env[p.baseEnv]) console.log(`  note: ${p.baseEnv} is set — ${p.name} requests go to ${hostOf(process.env[p.baseEnv])}`);
+  if (process.env.ANTHROPIC_CUSTOM_HEADERS) console.log("  note: ANTHROPIC_CUSTOM_HEADERS is set — extra headers are added to every API request");
+  if (program) openBrowser(`http://${HOST}:${port}`);
+  return true;
+}
+
+if (!packed && process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  start().catch((e) => {
+    console.error(e.message);
     process.exit(1);
-  });
-  server.listen(PORT, HOST, () => {
-    const cred = credentialSource();
-    console.log(`ARGUS on http://${HOST}:${PORT}  (model ${settings.model}; credentials: ${cred ?? "none found — enter an API key in Settings (⚙)"})`);
-    // The SDK honours these from the environment; say so, so a proxy or injected header is never a surprise.
-    for (const id of Object.keys(PROVIDERS)) if (brokenEnvKey(id)) console.log(`  note: ${brokenEnvKey(id)} is ignored — it contains characters that no API key has`);
-    for (const p of Object.values(PROVIDERS)) if (process.env[p.baseEnv]) console.log(`  note: ${p.baseEnv} is set — ${p.name} requests go to ${hostOf(process.env[p.baseEnv])}`);
-    if (process.env.ANTHROPIC_CUSTOM_HEADERS) console.log("  note: ANTHROPIC_CUSTOM_HEADERS is set — extra headers are added to every API request");
   });
 }

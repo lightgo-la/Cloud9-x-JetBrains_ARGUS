@@ -16,14 +16,19 @@ use std::path::Path;
 
 /// Opens a feed, compressed (`.zst`) or not.
 pub fn read_file(path: &Path) -> Result<Vec<Game>, String> {
-    let name = path.display();
-    let file = File::open(path).map_err(|e| format!("{name}: {e}"))?;
-    let input: Box<dyn Read> = if path.extension().is_some_and(|x| x == "zst") {
-        Box::new(ruzstd::decoding::StreamingDecoder::new(BufReader::new(file)).map_err(|e| format!("{name}: {e}"))?)
+    let name = path.display().to_string();
+    read_feed(&name, File::open(path).map_err(|e| format!("{name}: {e}"))?)
+}
+
+/// The games of one feed. `name` decides whether it is compressed, and is named in errors.
+pub fn read_feed(name: &str, data: impl Read) -> Result<Vec<Game>, String> {
+    let error = |e: &dyn std::fmt::Display| format!("{name}: {e}");
+    if name.ends_with(".zst") {
+        let plain = ruzstd::decoding::StreamingDecoder::new(BufReader::new(data)).map_err(|e| error(&e))?;
+        read_series(BufReader::with_capacity(1 << 20, plain)).map_err(|e| error(&e))
     } else {
-        Box::new(file)
-    };
-    read_series(BufReader::with_capacity(1 << 20, input)).map_err(|e| format!("{name}: {e}"))
+        read_series(BufReader::with_capacity(1 << 20, data)).map_err(|e| error(&e))
+    }
 }
 
 /// Reads many feeds on all cores, in the given order. Unreadable files are returned as errors.

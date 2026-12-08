@@ -1,0 +1,69 @@
+# ARGUS as one program for Windows, macOS and Linux. By hand (Actions -> Program -> Run workflow) the files can be downloaded from the run;
+# a tag like v1.0.0 also publishes them as a release. The programs are not signed.
+name: Program
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, name: ARGUS-windows-x64 }
+          - { os: macos-latest, name: ARGUS-macos-arm64 }
+          - { os: ubuntu-latest, name: ARGUS-linux-x64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Build
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+          cargo install wasm-bindgen-cli --version "$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | tr -d '\r')" --locked
+          ./build-web.sh
+          npm ci --prefix server
+          node server/build-exe.mjs
+      - name: Test
+        run: |
+          ARGUS_EXE=$(ls -d target/exe/ARGUS.exe target/exe/argus 2>/dev/null | head -1) node --test tests/server/import.test.mjs
+      - name: Pack
+        run: |
+          cd target/exe
+          case "$RUNNER_OS" in
+            Windows) 7z a ../${{ matrix.name }}.zip ARGUS.exe LICENSES.txt ;;
+            *) tar czf ../${{ matrix.name }}.tar.gz argus LICENSES.txt ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: target/${{ matrix.name }}.*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" ARGUS-* --repo "$GITHUB_REPOSITORY" --title "ARGUS $GITHUB_REF_NAME" --generate-notes

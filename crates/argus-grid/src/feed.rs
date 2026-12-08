@@ -10,7 +10,7 @@
 //!   stands; trinket wards leave no trace.
 
 use argus_domain::{Coord, Side};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 
@@ -158,7 +158,7 @@ struct DraftParty {
 
 // ------------------------------------------------------------------ result
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Player {
     pub id: String,
     pub name: String,
@@ -170,14 +170,14 @@ pub struct Player {
     pub gold10: f64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Team {
     pub id: String,
     pub name: String,
     pub side: Side,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum What {
     Kill { killer: Option<String>, victim: String, assists: Vec<String>, pos: Option<Coord> },
     /// A neutral objective or river scuttler, by GRID's id (`oceanDrake`, `voidGrub1`, ...).
@@ -187,14 +187,14 @@ pub enum What {
     LevelUp { player: String, level: u8, pos: Option<Coord> },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DraftMove {
     pub side: Side,
     pub ban: bool,
     pub champion: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Game {
     pub series_id: String,
     pub id: String,

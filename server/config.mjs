@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { packed } from "./assets.mjs";
 import { PROVIDERS } from "./providers.mjs";
 
 /** Before 2026-12 the file lay in the project folder, which may be synchronised to a cloud or handed on. */
@@ -34,7 +35,7 @@ export const forget = () => rmSync(FILE, { force: true });
 
 /** The stored settings, or null. An unreadable file is set aside, not deleted: it may hold keys. */
 export function load() {
-  if (!process.env.ARGUS_LOCAL_CONFIG && existsSync(OLD_FILE)) {
+  if (!packed && !process.env.ARGUS_LOCAL_CONFIG && existsSync(OLD_FILE)) {
     if (!existsSync(FILE)) {
       mkdirSync(path.dirname(FILE), { recursive: true, mode: 0o700 });
       writeFileSync(FILE, readFileSync(OLD_FILE), { mode: 0o600 });
