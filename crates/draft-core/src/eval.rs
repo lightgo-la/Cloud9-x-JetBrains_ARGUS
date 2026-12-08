@@ -2,7 +2,7 @@
 
 use crate::champions::*;
 use crate::champset::ChampId;
-use crate::draft::assign_roles;
+use crate::draft::{assign_roles, likely_roles};
 use argus_domain::Role;
 use serde::{Deserialize, Serialize};
 
@@ -185,34 +185,31 @@ pub fn composition(db: &ChampionDb, picks: &[ChampId], ctx: &TeamContext) -> f32
         warned += (t[CC] < CC_FRAC * T_CC * k) as u8 as f32;
         s -= WARN_STEP * warned;
     }
-    let roles = assign_roles(&masks[..n]);
+    // Who plays what matters only against an opponent; otherwise it is enough (and faster) to know that it fits.
+    let fitted = w.side_min > 0.0 || w.early_min > 0.0 || w.top_early > 0.0 || w.top_min > 0.0;
+    let (roles, fits) = if fitted { likely_roles(db, picks) } else { ([0; 5], assign_roles(&masks[..n]).is_some()) };
     if n >= 2 && (w.side_min > 0.0 || w.early_min > 0.0) {
         // Judge the team as it can still become: a bot laner and a support to come will not add much in the side lanes, a top laner will.
         // (QA: the average so far let the engine run into picks that could no longer lift the team over the floor.)
         let (mut side, mut early) = (t[SIDE], t[EARLY]);
-        if let Some(r) = &roles {
-            let open = (0..5).filter(|i| !r[..n].iter().any(|x| *x as usize == *i));
-            for p in open.map(|i| db.prospect(i)) {
-                side += p[0];
-                early += p[1];
-            }
-        } else {
-            (side, early) = (side / k, early / k);
+        let open = (0..5).filter(|i| !roles[..n].iter().any(|x| *x as usize == *i));
+        for p in open.map(|i| db.prospect(i)) {
+            side += p[0];
+            early += p[1];
         }
         // Ramp in with the number of picks: much can still change after two.
         let ramp = (nf - 1.0) / 4.0;
         s -= ramp * (floor_penalty(w.side_min, side / 5.0) + floor_penalty(w.early_min, early / 5.0));
     }
-    match roles {
-        None => s -= ROLE_PENALTY,
-        Some(roles) if w.top_early > 0.0 || w.top_min > 0.0 => {
-            if let Some(i) = (0..n).find(|&i| roles[i] as usize == Role::Top.index()) {
-                let a = &db.get(picks[i]).attrs;
-                s += 3.0 * w.top_early * (a[EARLY] + a[TANK]) / 10.0;
-                s -= floor_penalty(w.top_min, a[EARLY] + a[TANK]);
-            }
-        }
-        Some(_) => {}
+    if !fits {
+        s -= ROLE_PENALTY;
+    }
+    if (w.top_early > 0.0 || w.top_min > 0.0)
+        && let Some(i) = (0..n).find(|&i| roles[i] as usize == Role::Top.index())
+    {
+        let a = &db.get(picks[i]).attrs;
+        s += 3.0 * w.top_early * (a[EARLY] + a[TANK]) / 10.0;
+        s -= floor_penalty(w.top_min, a[EARLY] + a[TANK]);
     }
     s
 }
@@ -241,8 +238,8 @@ pub struct CompReport {
     pub score: f32,
     pub totals: [f32; 7],
     pub ad_share: f32,
-    /// (role, champion) once roles can be assigned.
-    pub roles: Option<Vec<(Role, ChampId)>>,
+    /// The likeliest roles, also if the table does not know a champion there (`role_conflict`).
+    pub roles: Vec<(Role, ChampId)>,
     /// Fill relative to full-team targets, 0..1 (side/early: average 0..5 scaled).
     pub gauges: Gauges,
     pub warnings: Vec<Warning>,
@@ -256,8 +253,8 @@ pub fn report(db: &ChampionDb, picks: &[ChampId], ctx: &TeamContext, opponent: O
             t[k] += v;
         }
     }
-    let masks: Vec<u8> = picks.iter().map(|&c| db.role_mask(c)).collect();
-    let roles = assign_roles(&masks).map(|r| (0..n).map(|i| (Role::from_index(r[i] as usize), picks[i])).collect::<Vec<_>>());
+    let (assigned, fits) = likely_roles(db, picks);
+    let roles: Vec<(Role, ChampId)> = assigned.iter().zip(picks).map(|(&r, &c)| (Role::from_index(r as usize), c)).collect();
     let dmg = t[PHYS] + t[MAGIC];
     let ad_share = if dmg > 0.0 { t[PHYS] / dmg } else { 0.5 };
     let avg = |v: f32| if n == 0 { 0.0 } else { v / n as f32 };
@@ -270,8 +267,8 @@ pub fn report(db: &ChampionDb, picks: &[ChampId], ctx: &TeamContext, opponent: O
         dmg: (dmg / T_DMG).min(1.0),
     };
     let mut warnings = Vec::new();
-    if roles.is_none() && n > 0 {
-        warnings.push(Warning { code: "role_conflict", level: 3, value: 0.0 });
+    if !fits && n > 0 {
+        warnings.push(Warning { code: "role_conflict", level: 2, value: 0.0 });
     }
     if n >= 3 {
         let k = n as f32 / 5.0;
@@ -298,7 +295,7 @@ pub fn report(db: &ChampionDb, picks: &[ChampId], ctx: &TeamContext, opponent: O
             warnings.push(Warning { code: "vs_early", level: 2, value: o.early_aggression });
         }
         if o.gank_top >= VS_TOP_GANK
-            && let Some((_, top)) = roles.as_ref().and_then(|r| r.iter().find(|(role, _)| *role == Role::Top)) {
+            && let Some((_, top)) = roles.iter().find(|(role, _)| *role == Role::Top) {
                 let a = &db.get(*top).attrs;
                 if a[EARLY] + a[TANK] < VS_TOP_SUM {
                     warnings.push(Warning { code: "vs_top_ganks", level: 2, value: o.gank_top });

@@ -62,3 +62,44 @@ the gain on 2026 is not an independent confirmation.
   the 0.1 points they fell short, and in one the search missed a better pair of champions. A higher penalty does not change that (tried on three seeds).
 * Riot's 60-second data cannot show invades and ganks (69 % and 55 %, for information); the app says so and does not use them.
 * Synthetic games prove that planted habits are found, not that the advice wins games.
+
+## Addition: suggested plans against the default plan
+
+A new part of `argus-qa qa` draws two compositions of real champions and one opponent, and simulates the suggested plans and the default plan
+(1,000 matchups, 3,000 plans, 4,000 games each, on luck the plans were not made with).
+
+| | before | now |
+|---|---|---|
+| noticeably worse than the default plan (1.5 points or more) | 5.3 % | 0.8 % |
+| "Absorb their aggression", average | −1.7 points | +1.9 |
+| "Punish their first gank", average | −0.7 points | +2.0 |
+| "Out-vision and scale", average | +1.3 points | +3.1 |
+
+* **Cause:** these three plans had no gank of our own. In professional games an early gank goes with 260 to 410 gold more at 15:00.
+* **Change:** every plan has a gank, plans without a league answer frequent level-1 invades, and what a plan does not need for its answer is fitted to
+  both compositions in the model. Each such change is named on the plan.
+* **Target:** 98 % of the plans must not be noticeably worse. Seeds 7000000, 987654321 and 31337 give 99.2, 99.0 and 99.1 %.
+* **Weakest plan:** "Use their start" is still noticeably worse in 12 % of its cases, because its gank lane is part of the answer.
+* **Limit:** the plans are fitted to and judged by the same model. That makes the steps of the app consistent; it does not show that the plans win games.
+
+## Addition: review of the whole source code
+
+Three independent reviews (Rust, server, web) found defects that all suites had passed. What was wrong, and what now guards it:
+
+| defect | effect | guard |
+|---|---|---|
+| The draft always began with blue | since 2026 side and draft order are chosen separately; 238 of 443 professional drafts of 2026 could not be entered as they were | unit tests; `argus-qa grid` enters every professional draft |
+| Picks the champion table did not expect were refused | 78 of about 1,450 professional drafts got stuck | all 1,684 are accepted; QC: every legal move is accepted |
+| The first possible roles were shown and simulated, not the likeliest | about a fifth of the professional teams of 2026 had a wrong role | `argus-qa grid`: all five roles right in 97.3 % of teams (target 90 %) |
+| The model thought a jungler's first clear ends where it begins | the plans against ganks started on the wrong side. In 1,410 early first ganks the far side is about twice as likely | `argus-qa effects` prints the figures; a test holds plans and model together |
+| Games of two seasons were compared with one | eight older games could hide a trait | unit test |
+| Old simulation results stayed on screen after a change of opponent, draft or plan | numbers of one opponent shown as those of another | `tests/web/robust_e2e.mjs` |
+| The automatic opponent undid *Undo* and could move for us | | `tests/web/robust_e2e.mjs` |
+| Blocked or full browser storage, or one damaged stored plan, stopped the app | | `tests/web/robust_e2e.mjs` |
+| A remembered API key lay in the project folder; a malformed variable could show a key in an error | | `tests/server/config.test.mjs` |
+| Parallel requests passed the budget; a fallback in mid-answer broke scenarios and was counted too low | | `tests/server/assist.test.mjs` |
+
+The figures of the plans above were measured again with the corrected jungle model: 0.7 to 0.9 % are noticeably worse than the default plan (seeds 7000000 and
+987654321), "Punish their first gank" gains 1.5 to 1.9 points, "Use their start" is still the weakest (10 to 17 % noticeably worse).
+The QA drafts now use the app's own search settings (depth 4 instead of 3) and let the red side begin in half of the cases. With depth 3 the side that
+picks last missed the target for warnings (97.6 %); with the app's settings it is met (99.1 to 99.7 %, target 98.5 %).

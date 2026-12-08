@@ -1,12 +1,11 @@
 // Background picker: 20 presets + validated custom image (stored in IndexedDB).
 import { PRESETS, REQ, CUSTOM_ID, validateBackground, presetById, clampDim, DIM_DEFAULT, DIM_MAX } from "./bg.js";
+import { $, esc, keepFocus, local } from "./dom.js";
 import { t, getLang } from "./i18n.js";
 
 const KEY = "argus.bg";
 const DIM_KEY = "argus.bg.dim";
 const ASSET = "custom-bg";
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 let customUrl = null; // object URL of the stored custom image
 let customMeta = null; // { name, width, height, size }
@@ -37,7 +36,7 @@ const idbDel = (k) => idb("readwrite", (s) => s.delete(k));
 
 // ------------------------------------------------------------ applying
 
-function dim() { return clampDim(localStorage.getItem(DIM_KEY) ?? DIM_DEFAULT); }
+function dim() { return clampDim(local.get(DIM_KEY) ?? DIM_DEFAULT); }
 
 function paint(id) {
   const layer = $("bg-layer");
@@ -73,7 +72,7 @@ async function loadCustom() {
 export function select(id) {
   if (id === CUSTOM_ID && !customUrl) id = "default";
   if (id !== CUSTOM_ID && !presetById(id)) id = "default";
-  localStorage.setItem(KEY, id);
+  local.set(KEY, id);
   paint(id);
   render();
 }
@@ -84,11 +83,11 @@ export function select(id) {
  * Resolves once the custom image (if any) has been applied.
  */
 export function initBackground() {
-  const saved = localStorage.getItem(KEY) || "default";
+  const saved = local.get(KEY) || "default";
   paint(saved === CUSTOM_ID ? "default" : saved);
   wire();
   customReady = loadCustom().then(() => {
-    if (localStorage.getItem(KEY) === CUSTOM_ID && customUrl) paint(CUSTOM_ID);
+    if (local.get(KEY) === CUSTOM_ID && customUrl) paint(CUSTOM_ID);
     render();
   });
   return customReady;
@@ -118,10 +117,15 @@ export async function useCustomFile(file) {
     const dims = await decode(file);
     r = validateBackground({ type: file.type, size: file.size, width: dims?.width ?? null, height: dims?.height ?? null });
     if (r.ok) {
-      await idbPut(ASSET, { blob: file, name: file.name, type: file.type, size: file.size, width: dims.width, height: dims.height });
-      await loadCustom();
-      localStorage.setItem(KEY, CUSTOM_ID);
-      paint(CUSTOM_ID);
+      try {
+        await idbPut(ASSET, { blob: file, name: file.name, type: file.type, size: file.size, width: dims.width, height: dims.height });
+        await loadCustom();
+        local.set(KEY, CUSTOM_ID);
+        paint(CUSTOM_ID);
+      } catch (e) {
+        console.warn("background not saved:", e);
+        r = { ok: false, checks: [...r.checks, { key: "save", ok: false, actual: "—", required: t("req_save_hint") }] };
+      }
     }
   }
   lastResult = { ...r, name: file.name };
@@ -133,7 +137,7 @@ async function removeCustom() {
   await idbDel(ASSET).catch(() => {});
   await loadCustom();
   lastResult = null;
-  if (localStorage.getItem(KEY) === CUSTOM_ID) select("default");
+  if (local.get(KEY) === CUSTOM_ID) select("default");
   else render();
 }
 
@@ -145,11 +149,11 @@ function render() {
   const lang = getLang();
   const current = $("bg-layer").dataset.bg;
   const tiles = PRESETS.map((p, i) => `
-    <button class="bg-tile${current === p.id ? " on" : ""}" data-id="${p.id}" title="${esc(p[lang] ?? p.en)}">
+    <button class="bg-tile${current === p.id ? " on" : ""}" aria-pressed="${current === p.id}" data-id="${p.id}" title="${esc(p[lang] ?? p.en)}">
       <span class="sw" style="background:${p.css}"></span><span class="nm">${i + 1}. ${esc(p[lang] ?? p.en)}</span>
     </button>`).join("");
   const customTile = `
-    <button class="bg-tile${current === CUSTOM_ID ? " on" : ""}" data-id="${CUSTOM_ID}" ${customUrl ? "" : "disabled"}>
+    <button class="bg-tile${current === CUSTOM_ID ? " on" : ""}" aria-pressed="${current === CUSTOM_ID}" data-id="${CUSTOM_ID}" ${customUrl ? "" : "disabled"}>
       <span class="sw" style="background:${customUrl ? `url('${customUrl}') center/cover` : "repeating-linear-gradient(45deg,#1a1a1a 0 6px,#121212 6px 12px)"}"></span>
       <span class="nm">${esc(customUrl ? `${t("bg_custom")} · ${customMeta.width}×${customMeta.height}` : t("bg_no_custom"))}</span>
     </button>`;
@@ -166,7 +170,7 @@ function render() {
     const failedKeys = lastResult.checks.filter((c) => !c.ok).map((c) => c.key).join(",");
     result = `<div class="bg-result ${lastResult.ok ? "pass" : "fail"}" data-file="${esc(lastResult.name)}" data-failed="${failedKeys}"><div class="head">${lastResult.ok ? "✓ " + esc(t("bg_applied", { name: lastResult.name })) : "✕ " + esc(t("bg_rejected", { name: lastResult.name }))}</div><ul>${rows}</ul></div>`;
   }
-  $("bg-body").innerHTML = `
+  keepFocus($("bg-body"), () => ($("bg-body").innerHTML = `
     <h2>${t("bg_presets")}</h2>
     <div class="bg-grid">${tiles}${customTile}</div>
     <h2>${t("bg_custom_title")}</h2>
@@ -180,7 +184,7 @@ function render() {
         <label class="dim"><span>${t("bg_dim")}</span><input id="bg-dim-range" type="range" min="0" max="${DIM_MAX}" value="${dim()}"><span id="bg-dim-val">${dim()}%</span></label>
       </div>
       <div>${result}</div>
-    </div>`;
+    </div>`));
   $("bg-body").querySelectorAll(".bg-tile").forEach((b) => (b.onclick = () => select(b.dataset.id)));
   $("bg-file").onchange = async (e) => {
     const f = e.target.files[0];
@@ -189,7 +193,7 @@ function render() {
   };
   $("bg-remove").onclick = removeCustom;
   $("bg-dim-range").oninput = (e) => {
-    localStorage.setItem(DIM_KEY, clampDim(e.target.value));
+    local.set(DIM_KEY, clampDim(e.target.value));
     $("bg-dim-val").textContent = `${dim()}%`;
     paint($("bg-layer").dataset.bg);
   };

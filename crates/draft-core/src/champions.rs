@@ -21,8 +21,21 @@ pub struct Champion {
     pub name: String,
     /// Bit `role.index()` set for each playable role.
     pub roles: u8,
+    /// Logarithm of how likely the champion is played in each role.
+    #[serde(skip)]
+    pub likely: [f32; 5],
+    /// The same from the table alone: its first role is the main one.
+    #[serde(skip)]
+    prior: [f32; 5],
     pub attrs: [f32; 7],
 }
+
+/// The table's opinion counts as much as this many professional games.
+const PRIOR_GAMES: f32 = 4.0;
+/// Share of the main role, the second, ... in the table.
+const PRIOR_SHARE: [f32; 5] = [0.6, 0.25, 0.1, 0.05, 0.03];
+/// Nobody expects it there, but a coach may see it (and professionals do such things).
+const OFF_ROLE: f32 = 0.002;
 
 impl Champion {
     pub fn plays(&self, r: Role) -> bool {
@@ -67,8 +80,9 @@ impl ChampionDb {
                 return Err(format!("line {}: expected 9 fields, got {}", ln + 1, f.len()));
             }
             let mut roles = 0u8;
-            for ch in f[1].chars() {
-                roles |= 1 << match ch {
+            let mut prior = [0.0f32; 5];
+            for (k, ch) in f[1].chars().enumerate() {
+                let r = match ch {
                     'T' => 0,
                     'J' => 1,
                     'M' => 2,
@@ -76,6 +90,8 @@ impl ChampionDb {
                     'S' => 4,
                     _ => return Err(format!("line {}: unknown role {ch:?}", ln + 1)),
                 };
+                roles |= 1 << r;
+                prior[r] = PRIOR_SHARE[k.min(4)];
             }
             let mut attrs = [0.0f32; 7];
             for (i, a) in attrs.iter_mut().enumerate() {
@@ -93,7 +109,7 @@ impl ChampionDb {
             if by_key.insert(key.clone(), id).is_some() {
                 return Err(format!("line {}: duplicate champion {}", ln + 1, f[0]));
             }
-            champs.push(Champion { id, key, name: f[0].to_string(), roles, attrs });
+            champs.push(Champion { id, key, name: f[0].to_string(), roles, likely: prior.map(|p| p.max(OFF_ROLE).ln()), prior, attrs });
         }
         let all = ChampSet::first_n(champs.len());
         let mut db = ChampionDb { champs, by_key, all, prospects: [[0.0; 2]; 5] };
@@ -122,6 +138,13 @@ impl ChampionDb {
     }
     pub fn is_empty(&self) -> bool {
         self.champs.is_empty()
+    }
+    /// What professionals play the champion as: `games` per role.
+    pub fn learn_roles(&mut self, id: ChampId, games: [u32; 5]) {
+        if let Some(c) = self.champs.get_mut(id as usize) {
+            let all = PRIOR_GAMES + games.iter().map(|&g| g as f32).sum::<f32>();
+            c.likely = std::array::from_fn(|r| ((PRIOR_GAMES * c.prior[r] + games[r] as f32) / all).max(OFF_ROLE).ln());
+        }
     }
     /// Lets a champion be played in more roles.
     pub fn add_roles(&mut self, id: ChampId, mask: u8) {

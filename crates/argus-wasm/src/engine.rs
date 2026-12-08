@@ -52,7 +52,7 @@ impl Engine {
         Engine {
             matches: Vec::new(),
             db: ChampionDb::builtin(),
-            series: Series::new(FearlessMode::Hard, 5, Side::Blue),
+            series: Series::new(FearlessMode::Hard, 5, Side::Blue, Side::Blue),
             us_team: None,
             them_team: None,
             link: true,
@@ -134,7 +134,7 @@ impl Engine {
         if games.is_empty() {
             return Err(format!("no games for team {team:?}"));
         }
-        let mut r = objective_vision(&games, monster, window_s.max(1) * 1000, &mut self.heat);
+        let mut r = objective_vision(&games, monster, window_s.max(1).saturating_mul(1000), &mut self.heat);
         r.per_game.clear();
         let mut v = serde_json::to_value(&r).unwrap();
         v["grid"] = json!(GRID);
@@ -147,7 +147,7 @@ impl Engine {
         if games.is_empty() {
             return Err(format!("no games for team {team:?}"));
         }
-        let n = position_density(&games, role, from_s * 1000, to_s * 1000, 2_000, &mut self.heat);
+        let n = position_density(&games, role, from_s.saturating_mul(1000), to_s.saturating_mul(1000), 2_000, &mut self.heat);
         let peak = self.heat.iter().copied().fold(0.0, f32::max);
         Ok(json!({"samples": n, "peak": peak, "grid": GRID}).to_string())
     }
@@ -194,9 +194,10 @@ impl Engine {
         json!({"attrs": draft_core::champions::ATTR_NAMES, "champions": v}).to_string()
     }
 
-    pub fn series_new(&mut self, mode: &str, best_of: u8, us_side: &str) -> Result<String, String> {
+    /// `first`: the side that drafts first (since 2026 not always blue).
+    pub fn series_new(&mut self, mode: &str, best_of: u8, us_side: &str, first: &str) -> Result<String, String> {
         let mode = FearlessMode::parse(mode).ok_or_else(|| format!("unknown fearless mode {mode:?}"))?;
-        self.series = Series::new(mode, best_of, parse_side(us_side)?);
+        self.series = Series::new(mode, best_of, parse_side(us_side)?, parse_side(first)?);
         Ok(self.draft_state_json())
     }
 
@@ -251,12 +252,7 @@ impl Engine {
         let mut comp = scenario_core::Comp::neutral();
         let mut used = Vec::new();
         let ctx = TeamContext::default();
-        let assigned: Vec<(Role, ChampId)> = match report(&self.db, picks, &ctx, None).roles {
-            Some(r) => r,
-            // Role conflict: fill roles in pick order so every champion still counts.
-            None => picks.iter().enumerate().map(|(i, &c)| (Role::from_index(i), c)).collect(),
-        };
-        for (role, c) in assigned {
+        for (role, c) in report(&self.db, picks, &ctx, None).roles {
             comp.roles[role.index()] = self.db.get(c).attrs;
             comp.known[role.index()] = true;
             used.push(json!({"role": role, "champion": self.db.get(c).name}));
@@ -271,7 +267,7 @@ impl Engine {
         let (them, them_used) = self.comp_of(us_side.other());
         let info = json!({
             "opponent_team": team, "opponent_games": games, "opponent": opponent,
-            "our_team": self.us_team, "draft_game": self.series.game_number(), "draft_step": self.series.draft.step,
+            "our_team": self.us_team, "our_side": us_side, "draft_game": self.series.game_number(), "draft_step": self.series.draft.step,
             "our_picks": us_used, "their_picks": them_used,
             "neutral_roles": {"us": us.known.iter().filter(|k| !**k).count(), "them": them.known.iter().filter(|k| !**k).count()},
         });
@@ -286,7 +282,7 @@ impl Engine {
     /// Three data-driven plans (no AI).
     pub fn scenario_suggest_json(&self) -> String {
         let (base, info) = self.sim_base();
-        let s = scenario_core::suggest::suggest(&base.opponent, &base.us, &base.them);
+        let s = scenario_core::suggest::tuned(&base);
         json!({"inputs": info, "scenarios": s}).to_string()
     }
 
@@ -404,10 +400,9 @@ impl Engine {
 
     pub fn draft_state_json(&self) -> String {
         let d = &self.series.draft;
-        let steps: Vec<Value> = draft_core::PRO_ORDER
-            .iter()
-            .enumerate()
-            .map(|(i, (side, action))| {
+        let steps: Vec<Value> = (0..draft_core::PRO_ORDER.len())
+            .map(|i| {
+                let (side, action) = d.turn(i);
                 let champ = (i < d.step as usize && d.seq[i] != draft_core::draft::NO_BAN).then(|| d.seq[i]);
                 json!({"side": side, "action": action, "champ": champ, "done": i < d.step as usize})
             })
@@ -420,6 +415,7 @@ impl Engine {
             "best_of": self.series.best_of,
             "mode": self.series.mode,
             "us_side": us,
+            "first": self.series.first,
             "us_team": self.us_team, "them_team": self.them_team, "link": self.link,
             "step": d.step,
             "complete": d.is_complete(),
@@ -477,8 +473,8 @@ impl Engine {
         self.draft_state_json()
     }
 
-    pub fn draft_next_game(&mut self, us_side: &str) -> Result<String, String> {
-        self.series.finish_game(parse_side(us_side)?).map_err(|e| e.to_string())?;
+    pub fn draft_next_game(&mut self, us_side: &str, first: &str) -> Result<String, String> {
+        self.series.finish_game(parse_side(us_side)?, parse_side(first)?).map_err(|e| e.to_string())?;
         Ok(self.draft_state_json())
     }
 
@@ -556,7 +552,7 @@ mod tests {
     #[test]
     fn opponent_match_history_drives_first_bans() {
         let mut e = engine_with_league();
-        e.series_new("hard", 3, "blue").unwrap();
+        e.series_new("hard", 3, "blue", "blue").unwrap();
         let pool: Vec<String> = team_profile(&e.matches, "Red Lynx").unwrap().champion_pool.iter().map(|c| c.champion.clone()).collect();
         let names = |e: &Engine| -> Vec<String> {
             let r: Value = serde_json::from_str(&e.recommend_json(4, 6, 10).unwrap()).unwrap();
@@ -609,9 +605,50 @@ mod tests {
     }
 
     #[test]
+    fn simulator_and_draft_read_the_same_table() {
+        use draft_core::champions as d;
+        use scenario_core::sim as s;
+        assert_eq!([d::PHYS, d::MAGIC, d::TANK, d::CC, d::CLEAR, d::SIDE, d::EARLY], [s::PHYS, s::MAGIC, s::TANK, s::CC, s::CLEAR, s::SIDE, s::EARLY]);
+    }
+
+    #[test]
+    fn a_draft_can_start_on_the_red_side_and_hold_surprises() {
+        let mut e = Engine::new();
+        let state = |j: String| serde_json::from_str::<Value>(&j).unwrap();
+        let s = state(e.series_new("hard", 3, "blue", "red").unwrap());
+        assert_eq!((s["first"].as_str(), s["current"]["side"].as_str(), s["current"]["us"].as_bool(), s["steps"][6]["side"].as_str()), (Some("red"), Some("red"), Some(false), Some("red")));
+        for _ in 0..6 {
+            e.draft_skip_ban().unwrap();
+        }
+        // Red: Annie mid and Taliyah bot, as in a professional game of 2026. The table knows Taliyah only as mid and jungle.
+        for n in ["Annie", "Ornn", "Vi", "Taliyah", "Nautilus"] {
+            e.draft_apply_name(n).unwrap_or_else(|x| panic!("{n}: {x}"));
+        }
+        let mut s = state(e.draft_apply_name("Jinx").unwrap());
+        assert_eq!(s["comps"]["red"]["roles"].as_array().unwrap().len(), 3);
+        for _ in 0..4 {
+            s = state(e.draft_skip_ban().unwrap());
+        }
+        assert_eq!(s["current"]["side"], "blue");
+        // The recommendations still make sense around it, and the simulator knows all five roles.
+        while !s["complete"].as_bool().unwrap() {
+            let r = state(e.recommend_json(2, 4, 4).unwrap());
+            s = state(e.draft_apply(r["recs"][0]["champ"].as_u64().unwrap() as u32).unwrap());
+        }
+        for side in ["blue", "red"] {
+            let mut roles: Vec<&str> = s["comps"][side]["roles"].as_array().unwrap().iter().map(|r| r[0].as_str().unwrap()).collect();
+            roles.sort();
+            assert_eq!(roles, ["bot", "jungle", "mid", "support", "top"]);
+        }
+        assert_eq!(state(e.scenario_inputs_json())["neutral_roles"], json!({"us": 0, "them": 0}));
+        assert!(e.draft_next_game("red", "blue").is_ok());
+        assert!(e.series_new("hard", 3, "blue", "green").is_err());
+    }
+
+    #[test]
     fn full_fearless_series_through_the_facade() {
         let mut e = engine_with_league();
-        e.series_new("hard", 3, "blue").unwrap();
+        e.series_new("hard", 3, "blue", "blue").unwrap();
         e.set_teams("Team Azure", "Red Lynx", true);
         // Let the engine draft both sides with its own top recommendation.
         for game in 0..3 {
@@ -626,10 +663,10 @@ mod tests {
                 assert!(st["comps"][side]["roles"].is_array(), "game {game} {side}: roles not assignable");
             }
             if game < 2 {
-                e.draft_next_game(if game == 0 { "red" } else { "blue" }).unwrap();
+                e.draft_next_game(if game == 0 { "red" } else { "blue" }, "blue").unwrap();
             } else {
                 assert_eq!(st["series_over"], true);
-                assert!(e.draft_next_game("blue").is_err());
+                assert!(e.draft_next_game("blue", "blue").is_err());
             }
         }
         let st: Value = serde_json::from_str(&e.draft_state_json()).unwrap();

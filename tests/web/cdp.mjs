@@ -35,7 +35,7 @@ export function startServer(port, env = {}) {
   mkdirSync(home, { recursive: true });
   const clean = { ...process.env };
   for (const k of Object.keys(clean)) if (/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE)_/.test(k)) delete clean[k];
-  const full = { ...clean, PORT: String(port), HOME: home, USERPROFILE: home, ARGUS_LOCAL_CONFIG: path.join(ROOT, `target/e2e-local-${port}.json`), ...env };
+  const full = { ...clean, PORT: String(port), HOME: home, USERPROFILE: home, APPDATA: path.join(home, "roaming"), LOCALAPPDATA: path.join(home, "local"), XDG_CONFIG_HOME: path.join(home, "config"), ARGUS_LOCAL_CONFIG: path.join(ROOT, `target/e2e-local-${port}.json`), ...env };
   const p = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env: full, stdio: ["ignore", "pipe", "pipe"] });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`server on ${port} did not start in 20 s`)), 20000);

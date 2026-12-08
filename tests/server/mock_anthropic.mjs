@@ -6,6 +6,8 @@
 //   [[error429]] HTTP 429 rate_limit_error (x-should-retry: false, so the SDK does not retry)
 //   [[error401]] HTTP 401 authentication_error
 //   [[fallback]] a pre-output fallback block, then text
+//   [[midfallback]]  a fallback in the middle of the text: the second model writes on ([[restart]]: starts over)
+//   [[overloaded]]   some text, then an error event; [[dropped]]: some text, then the connection closes
 //   [[slow]]     text deltas 150 ms apart (for abort tests; scenarios too)
 //   otherwise    an empty-text thinking block, then a Markdown echo of what was received
 //
@@ -49,16 +51,10 @@ export function startMock(port = 0) {
       const body = JSON.parse(raw);
       const record = { headers: req.headers, body, aborted: false, completed: false };
       requests.push(record);
-      if (body.stream !== true) {
-        // Non-streaming call (the Settings deep test): tiny structured answer, or a 400 for the format.
-        if (flags.rejectStructured && body.output_config?.format) {
-          res.writeHead(400, { "content-type": "application/json", "x-should-retry": "false" });
-          res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "output_config.format: structured outputs are not available for this organization" } }));
-          return;
-        }
-        record.completed = true;
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ id: "msg_probe", type: "message", role: "assistant", model: body.model, content: [{ type: "thinking", thinking: "", signature: "sig-probe" }, { type: "text", text: '{"ok":true}' }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 30, output_tokens: 40, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } }));
+      if (body.stream !== true) return res.writeHead(500).end("ARGUS streams every request");
+      if (flags.rejectStructured && body.output_config?.format) {
+        res.writeHead(400, { "content-type": "application/json", "x-should-retry": "false" });
+        res.end(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "output_config.format: structured outputs are not available for this organization" } }));
         return;
       }
       const last = body.messages.at(-1);
@@ -67,6 +63,12 @@ export function startMock(port = 0) {
         res.writeHead(status, { "content-type": "application/json", "x-should-retry": "false", "request-id": "req_mock" });
         res.end(JSON.stringify({ type: "error", error: { type, message: `mock ${type}` } }));
       };
+      // What a fallback model took over from: its reasoning must not come back, and no text may be empty.
+      for (const m of body.messages.filter((m) => m.role === "assistant" && Array.isArray(m.content))) {
+        const change = m.content.map((b) => b.type).lastIndexOf("fallback");
+        if (m.content.some((b, i) => i < change && b.type === "thinking")) return errJson(400, "thinking_before_fallback");
+        if (!m.content.length || m.content.some((b) => b.type === "text" && !b.text)) return errJson(400, "empty_text");
+      }
       for (const [i, m] of body.messages.entries()) {
         for (const [k, b] of (Array.isArray(m.content) ? m.content : []).entries()) {
           if (b.type !== "thinking" || !bound.has(b.signature) || bound.get(b.signature) === prefixOf(body, i)) continue;
@@ -103,9 +105,46 @@ export function startMock(port = 0) {
       ev("content_block_stop", { index });
       index++;
 
+      const mid = text.includes("[[midfallback]]");
+      const pause = () => new Promise((r) => setTimeout(r, 150));
+      /** The text of the answer, with whatever the marker asks for in the middle, and the end of the stream. */
+      const write = async (whole, size, output, stop = { stop_reason: "end_turn" }) => {
+        const chunks = whole.match(new RegExp(`[\\s\\S]{1,${size}}`, "g"));
+        const half = Math.ceil(chunks.length / 2);
+        ev("content_block_start", { index, content_block: { type: "text", text: "" } });
+        for (let i = 0; i < chunks.length; i++) {
+          if (res.destroyed) return;
+          if (i === half && text.includes("[[overloaded]]")) {
+            res.write(`event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } })}\n\n`);
+            return res.end();
+          }
+          if (i === half && text.includes("[[dropped]]")) return pause().then(() => res.destroy()); // what was written arrives first
+          if (i === half && mid) {
+            ev("content_block_stop", { index });
+            ev("content_block_start", { index: index + 1, content_block: { type: "fallback", from: { model: body.model }, to: { model: "claude-opus-4-8" } } });
+            ev("content_block_stop", { index: index + 1 });
+            ev("content_block_start", { index: index + 2, content_block: { type: "thinking", thinking: "", signature: "" } });
+            ev("content_block_delta", { index: index + 2, delta: { type: "signature_delta", signature: `${signature}-second` } });
+            ev("content_block_stop", { index: index + 2 });
+            index += 3;
+            ev("content_block_start", { index, content_block: { type: "text", text: "" } });
+            if (text.includes("[[restart]]")) ev("content_block_delta", { index, delta: { type: "text_delta", text: chunks.slice(0, half).join("") } });
+          }
+          ev("content_block_delta", { index, delta: { type: "text_delta", text: chunks[i] } });
+          if (text.includes("[[slow]]")) await pause();
+        }
+        ev("content_block_stop", { index });
+        const tokens = (t) => ({ input_tokens: 1000, output_tokens: t, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, cache_creation: null });
+        ev("message_delta", { delta: { stop_sequence: null, ...stop }, usage: mid ? { ...tokens(output), iterations: [{ type: "message", model: body.model, ...tokens(500) }, { type: "fallback_message", model: "claude-opus-4-8", ...tokens(output) }] } : { output_tokens: output } });
+        ev("message_stop", {});
+        record.completed = true;
+        res.end();
+      };
+
       // Scenarios carry context + language in `system`, Assist in the user turns: the latest context counts.
       const screen = body.messages.flatMap((m) => (m.role === "user" && Array.isArray(m.content) ? m.content : [])).findLast((b) => b.text.startsWith("<argus_context "));
       const ctx = [...(body.system ?? []).slice(1), ...(screen ? [screen] : []), { text }].map((b) => b.text).join(" ");
+      if (body.output_config?.format?.schema.properties.ok) return write('{"ok":true}', 200, 40); // the Settings deep test
       if (body.output_config?.format?.type === "json_schema") {
         // Structured output: a schema-shaped scenario list (or broken JSON on request).
         const n = Number(/Generate (\d) distinct/.exec(text)?.[1] ?? 3);
@@ -125,18 +164,7 @@ export function startMock(port = 0) {
         }));
         let json = JSON.stringify({ scenarios: scen });
         if (text.includes("[[badjson]]")) json = json.slice(0, -5);
-        ev("content_block_start", { index, content_block: { type: "text", text: "" } });
-        for (const c of json.match(/[\s\S]{1,200}/g)) {
-          if (res.destroyed) return;
-          ev("content_block_delta", { index, delta: { type: "text_delta", text: c } });
-          if (text.includes("[[slow]]")) await new Promise((r) => setTimeout(r, 150));
-        }
-        ev("content_block_stop", { index });
-        ev("message_delta", { delta: { stop_reason: text.includes("[[truncate]]") ? "max_tokens" : "end_turn", stop_sequence: null }, usage: { output_tokens: 900 } });
-        ev("message_stop", {});
-        record.completed = true;
-        res.end();
-        return;
+        return write(json, 200, 900, { stop_reason: text.includes("[[truncate]]") ? "max_tokens" : "end_turn" });
       }
       const tab = /tab="(\w+)"/.exec(ctx)?.[1] ?? "?";
       const team = /"team":"([^"]+)"/.exec(ctx)?.[1] ?? "-";
@@ -152,22 +180,8 @@ export function startMock(port = 0) {
         "|---|---|",
         `| effort | ${body.output_config?.effort} |`,
       ].join("\n");
-      ev("content_block_start", { index, content_block: { type: "text", text: "" } });
-      const chunks = reply.match(/[\s\S]{1,24}/g);
-      for (const c of chunks) {
-        if (res.destroyed) return;
-        ev("content_block_delta", { index, delta: { type: "text_delta", text: c } });
-        if (text.includes("[[slow]]")) await new Promise((r) => setTimeout(r, 150));
-      }
-      ev("content_block_stop", { index });
       const refuse = text.includes("[[refuse]]");
-      ev("message_delta", {
-        delta: { stop_reason: refuse ? "refusal" : "end_turn", stop_sequence: null, ...(refuse ? { stop_details: { type: "refusal", category: "cyber", explanation: null } } : {}) },
-        usage: { output_tokens: 87 },
-      });
-      ev("message_stop", {});
-      record.completed = true;
-      res.end();
+      await write(reply, 24, 87, refuse ? { stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber", explanation: null } } : undefined);
     });
   });
   return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ server, requests, modelRequests, flags, port: server.address().port })));

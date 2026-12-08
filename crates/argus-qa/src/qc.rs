@@ -83,7 +83,8 @@ pub fn draft_run(run: u64, rng: &mut Rng, db: &ChampionDb, b: &mut Book) {
     let mode = [FearlessMode::Hard, FearlessMode::Soft, FearlessMode::Off][rng.below(3)];
     let bo = [1u8, 3, 5][rng.below(3)];
     let mut us_side = if rng.chance(0.5) { Side::Blue } else { Side::Red };
-    let mut s = Series::new(mode, bo, us_side);
+    let side = |rng: &mut Rng| if rng.chance(0.5) { Side::Blue } else { Side::Red };
+    let mut s = Series::new(mode, bo, us_side, side(rng));
     let ctx = [random_ctx(rng, db), random_ctx(rng, db)];
     let games = 1 + rng.below(bo as usize);
     let mut hist: Vec<(Vec<ChampId>, Vec<ChampId>)> = Vec::new();
@@ -135,7 +136,8 @@ pub fn draft_run(run: u64, rng: &mut Rng, db: &ChampionDb, b: &mut Book) {
                                 Action::Pick => {
                                     let mut p = picks[side.index()].clone();
                                     p.push(rec.champ);
-                                    legal_pick(rec.champ, side, &bans, &picks) && oracle_roles_ok(db, &p)
+                                    // Roles count only while they can still work out.
+                                    legal_pick(rec.champ, side, &bans, &picks) && (oracle_roles_ok(db, &p) || !oracle_roles_ok(db, &picks[side.index()]))
                                 }
                                 Action::Ban => legal_ban(rec.champ, &bans, &picks) && legal_pick(rec.champ, opp, &bans, &picks),
                             };
@@ -198,10 +200,12 @@ pub fn draft_run(run: u64, rng: &mut Rng, db: &ChampionDb, b: &mut Book) {
                         p.push(c);
                         oracle_roles_ok(db, &p)
                     };
-                    // Roles may only be overridden when no available champion fits.
-                    let feasible = action == Action::Ban || fits(c) || !want_pick.iter().any(|&x| fits(x));
+                    // Mostly sensible teams; now and then a surprise, as in real drafts.
+                    if action == Action::Pick && !fits(c) && attempt < 59 && !rng.chance(0.03) {
+                        continue;
+                    }
                     let res = s.apply(db, c);
-                    b.check("draft: legal move accepted iff roles feasible", res.is_ok() == feasible, || format!("{} {} feasible={feasible} res={res:?}", tag(g, step), db.get(c).name));
+                    b.check("draft: every legal move is accepted, whatever the roles", res.is_ok(), || format!("{} {} {res:?}", tag(g, step), db.get(c).name));
                     if res.is_ok() {
                         match action {
                             Action::Ban => bans.push(c),
@@ -211,29 +215,7 @@ pub fn draft_run(run: u64, rng: &mut Rng, db: &ChampionDb, b: &mut Book) {
                         break;
                     }
                 }
-                if !applied && action == Action::Pick {
-                    // Random sampling can miss a narrow role; scan exhaustively before calling it a deadlock.
-                    let feasible: Vec<ChampId> = want_pick
-                        .iter()
-                        .copied()
-                        .filter(|&c| {
-                            let mut p = picks[side.index()].clone();
-                            p.push(c);
-                            oracle_roles_ok(db, &p)
-                        })
-                        .collect();
-                    if let Some(&c) = feasible.first() {
-                        applied = s.apply(db, c).is_ok();
-                        if applied {
-                            picks[side.index()].push(c);
-                        }
-                    } else {
-                        let have: Vec<String> = picks[side.index()].iter().map(|&c| db.get(c).name.clone()).collect();
-                        b.check("draft: no role deadlock (a role-feasible pick exists)", false, || format!("{} {side:?} has {have:?}", tag(g, step)));
-                        return;
-                    }
-                }
-                b.check("draft: a legal role-feasible move always exists", applied, || tag(g, step));
+                b.check("draft: a legal move always exists", applied, || tag(g, step));
                 if !applied {
                     return;
                 }
@@ -252,17 +234,20 @@ pub fn draft_run(run: u64, rng: &mut Rng, db: &ChampionDb, b: &mut Book) {
         for side in Side::BOTH {
             let p = s.draft.picks(side);
             b.check("game: five picks per side", p.len() == 5, || tag(g, 20));
-            b.check("game: picks cover five roles (oracle)", oracle_roles_ok(db, p), || tag(g, 20));
             let c = report(db, p, &ctx[0], None);
+            let mut roles: Vec<usize> = c.roles.iter().map(|r| r.0.index()).collect();
+            roles.sort();
+            b.check("game: five different roles", roles == [0, 1, 2, 3, 4], || tag(g, 20));
+            b.check("game: a role conflict is reported iff there is one (oracle)", c.warnings.iter().any(|w| w.code == "role_conflict") != oracle_roles_ok(db, p), || tag(g, 20));
             let gauges = [c.gauges.tank, c.gauges.cc, c.gauges.clear, c.gauges.side, c.gauges.early, c.gauges.dmg];
-            b.check("game: report values in range", c.score.is_finite() && (0.0..=1.0).contains(&c.ad_share) && gauges.iter().all(|v| (0.0..=1.0).contains(v)) && c.roles.is_some(), || tag(g, 20));
+            b.check("game: report values in range", c.score.is_finite() && (0.0..=1.0).contains(&c.ad_share) && gauges.iter().all(|v| (0.0..=1.0).contains(v)), || tag(g, 20));
         }
         let dup = (s.draft.picks[0] & s.draft.picks[1]).len() + (s.draft.picks[0] & (s.draft.bans[0] | s.draft.bans[1])).len() + (s.draft.picks[1] & (s.draft.bans[0] | s.draft.bans[1])).len();
         b.check("game: no champion both banned and picked or picked twice", dup == 0, || tag(g, 20));
 
         hist.push((s.draft.picks(us_side).to_vec(), s.draft.picks(us_side.other()).to_vec()));
         let next = if rng.chance(0.5) { Side::Blue } else { Side::Red };
-        let res = s.finish_game(next);
+        let res = s.finish_game(next, side(rng));
         if g + 1 >= bo as usize {
             b.check("series: last game cannot be finished into another", res == Err(DraftError::SeriesOver), || tag(g, 20));
             break;

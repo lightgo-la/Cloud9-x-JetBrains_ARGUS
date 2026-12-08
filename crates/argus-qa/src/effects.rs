@@ -179,6 +179,14 @@ pub fn run(dir: &Path) -> Result<(), String> {
         fit("Late formation -> win (gold at 15:00 fixed)", &|o| o.shares.map(|s| vec![10.0 * s[0], 10.0 * s[1], 10.0 * s[2], o.gold15 / 1000.0]), &win, "pp", &["per 10 % more 1-3-1", "per 10 % more 1-4", "per 10 % more grouped", "per 1,000 gold at 15:00"]);
         let x: Vec<Vec<f64>> = dragons.iter().map(|d| vec![d.3, d.2, d.4]).collect();
         let r = regress(&x, &dragons.iter().map(|d| 100.0 * d.1).collect::<Vec<_>>(), &dragons.iter().map(|d| d.0).collect::<Vec<_>>());
+        // Where does a clear end? Lift: first ganks before 4:30 per start and lane, relative to what start and lane have anyway.
+        let early: Vec<(bool, usize)> = obs.iter().filter_map(|o| o.gank.filter(|g| g.1 < 270.0).map(|g| (o.start_top > 0.5, g.0.index()))).collect();
+        let lift = |top: bool, lane: usize| {
+            let n = |f: &dyn Fn(&(bool, usize)) -> bool| early.iter().filter(|x| f(x)).count() as f64;
+            n(&|x| *x == (top, lane)) * early.len() as f64 / (n(&|x| x.0 == top) * n(&|x| x.1 == lane)).max(1.0)
+        };
+        println!("First gank before 4:30 by start ({} ganks; 1.00: the start does not matter)", early.len());
+        println!("  topside start: top {:.2}, mid {:.2}, bot {:.2}   botside start: top {:.2}, mid {:.2}, bot {:.2}", lift(true, 0), lift(true, 1), lift(true, 2), lift(false, 0), lift(false, 1), lift(false, 2));
         println!("Dragons -> taken by blue");
         line("per control ward more in the minute before", r[0], "pp", x.len());
         line("per 1,000 gold ahead", r[1], "pp", x.len());

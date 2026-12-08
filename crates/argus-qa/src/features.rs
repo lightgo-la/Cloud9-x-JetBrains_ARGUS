@@ -13,8 +13,9 @@ use draft_core::search::{MAX_NODES, SearchConfig, recommend};
 use draft_core::series::SavedSeries;
 use draft_core::{Action, ChampionDb, FearlessMode, Series};
 use macro_core::team_profile;
-use scenario_core::suggest::{MIN_CONFIDENCE, suggest};
-use scenario_core::{Comp, Opponent, Place, Plan, SimInput, SimResult, Traits, simulate};
+use scenario_core::suggest::{MIN_CONFIDENCE, suggest, tuned};
+use scenario_core::plan::GankLane;
+use scenario_core::{Comp, NOTICEABLE, Opponent, Place, Plan, SimInput, SimResult, Traits, simulate};
 use serde_json::{Value, json};
 
 #[path = "../../argus-grid/tests/writer/mod.rs"]
@@ -61,9 +62,9 @@ pub fn run(i: u64, rng: &mut Rng, parts: &Parts, db: &ChampionDb, b: &mut Book) 
 fn random_series(rng: &mut Rng, db: &ChampionDb) -> Series {
     let mode = [FearlessMode::Hard, FearlessMode::Soft, FearlessMode::Off][rng.below(3)];
     let side = |rng: &mut Rng| if rng.chance(0.5) { Side::Blue } else { Side::Red };
-    let mut s = Series::new(mode, [1, 3, 5][rng.below(3)], side(rng));
+    let mut s = Series::new(mode, [1, 3, 5][rng.below(3)], side(rng), side(rng));
     for _ in 0..rng.below(130) {
-        if s.draft.is_complete() && s.finish_game(side(rng)).is_err() {
+        if s.draft.is_complete() && s.finish_game(side(rng), side(rng)).is_err() {
             break;
         }
         if rng.chance(0.06) {
@@ -257,6 +258,14 @@ fn suggestions(i: u64, rng: &mut Rng, _: &Parts, _: &ChampionDb, b: &mut Book) {
     b.check("suggestions: three different plans", (1..s.len()).all(|k| s[..k].iter().all(|x| x.plan != s[k].plan)), who);
     b.check("suggestions: every plan has finite evidence", s.iter().all(|x| !x.evidence.is_empty() && x.evidence.iter().all(|e| e.value.is_finite())), who);
     b.check("suggestions: confidence only with evidence for it", s.iter().all(|x| x.confidence.is_none_or(|c| (MIN_CONFIDENCE..=1.0).contains(&c) && o.enough_games && o.traits.is_some())), who);
+    b.check("suggestions: every plan has a gank of its own", s.iter().all(|x| x.plan.first_gank != GankLane::None), who);
+    if i.is_multiple_of(20) {
+        // Fitting simulates a lot of games.
+        let f = tuned(&SimInput { us: us.clone(), them: them.clone(), opponent: o, plan: Plan::default(), runs: 1, seed: i, blue: None });
+        b.check("fitted plans: the same answers, still three different plans", f.len() == 3 && f.iter().zip(&s).all(|(x, y)| x.template == y.template && x.confidence == y.confidence) && (1..3).all(|k| f[..k].iter().all(|x| x.plan != f[k].plan)), who);
+        b.check("fitted plans: every change is named, with its gain", f.iter().zip(&s).all(|(x, y)| (x.plan == y.plan) == x.evidence.iter().all(|e| e.change.is_none()) && x.evidence.iter().all(|e| e.value.is_finite() && e.change.is_none() == (e.code != "tuned") && (e.change.is_none() || e.value >= NOTICEABLE))), who);
+        b.check("fitted plans: evidence is left", f.iter().all(|x| !x.evidence.is_empty()), who);
+    }
     let names: Vec<&str> = s.iter().map(|x| x.template).collect();
     let both = |a, c| names.contains(&a) && names.contains(&c);
     b.check("suggestions: no two that contradict each other", !both("match_aggression", "press_passive") && !both("avoid_vision", "own_the_river") && !both("break_split", "stretch_group"), who);

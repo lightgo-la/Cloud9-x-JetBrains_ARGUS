@@ -28,7 +28,7 @@ const zc = time(20000, () => view()[100]);
 const json = time(2000, () => JSON.parse(JSON.stringify(Array.from(view())))[100]);
 console.log(`grid to JS: zero-copy view ${(zc * 1000).toFixed(2)} µs vs JSON round-trip ${(json * 1000).toFixed(1)} µs`);
 
-A.series_new("hard", 3, "blue");
+A.series_new("hard", 3, "blue", "blue");
 A.set_teams("Team Azure", team, true);
 for (const n of ["Azir", "Rell", "Vi", "Jinx", "Orianna", "Sejuani", "Caitlyn"]) A.draft_apply_name(n);
 for (const [d, b, w] of [[2, 6, 12], [3, 6, 12], [4, 6, 10], [5, 5, 10], [6, 4, 8]]) {

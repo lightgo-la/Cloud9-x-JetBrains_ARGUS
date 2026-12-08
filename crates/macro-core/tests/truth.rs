@@ -178,3 +178,39 @@ fn cluster_track_is_a_real_member_game() {
         }
     }
 }
+
+#[test]
+fn seasons_unknown_starts_and_short_games() {
+    let (mut matches, _) = league();
+    // Half of the games from each season: both are named, and the figures are compared.
+    for (i, m) in matches.iter_mut().enumerate() {
+        m.info.patch = if i % 2 == 0 { "15.3" } else { "16.3" }.into();
+    }
+    let p = team_profile(&matches, "Red Lynx").unwrap();
+    assert_eq!(p.league_season.as_deref(), Some("2025/2026"));
+    assert!(p.vs_league.len() >= 7 && p.vs_league.iter().all(|x| x.z.is_finite()));
+    matches[0].info.patch = String::new();
+    assert!(team_profile(&matches, &matches[0].teams[0]).unwrap().league_season.is_none(), "one game of an unknown patch");
+
+    // A game that ended before 14:00 says nothing about the bot laner after it.
+    let mut two = vec![matches[0].clone(), matches[0].clone()];
+    two[1].match_id = "short".into();
+    two[1].duration = 700_000;
+    let s = team_profile(&two, &two[0].teams[0]).unwrap().lanes.adc_mid_game;
+    let sum = s.top + s.mid + s.bot + s.jungle + s.river + s.base;
+    assert!((sum - 1.0).abs() < 0.01, "{sum}");
+
+    // Nobody saw the start: that is not "always botside".
+    let doc = &sample_league(1, 5)[0].doc;
+    let mut bundle = serde_json::to_value(to_riot_bundle(doc, 60_000)).unwrap();
+    for f in bundle["timeline"]["info"]["frames"].as_array_mut().unwrap() {
+        if f["timestamp"].as_u64().unwrap() <= 120_000 {
+            for k in 1..=10 {
+                f["participantFrames"][k.to_string()]["position"] = serde_json::json!({"x": 7450, "y": 7450});
+            }
+        }
+    }
+    let m = parse_any(&bundle.to_string()).unwrap();
+    let p = team_profile(std::slice::from_ref(&m), &m.teams[0]).unwrap();
+    assert_eq!((p.jungle.topside + p.jungle.botside, p.tendency.topside_start_rate), (0, 0.5));
+}

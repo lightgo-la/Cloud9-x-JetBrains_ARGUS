@@ -108,6 +108,7 @@ impl DraftMeta {
             if let Some(id) = db.lookup(&c.name) {
                 let mask = (0..5).filter(|&r| c.roles[r] >= ROLE_MIN_GAMES && c.roles[r] as f32 >= ROLE_MIN_SHARE * total as f32).fold(0u8, |m, r| m | 1 << r);
                 db.add_roles(id, mask);
+                db.learn_roles(id, c.roles);
             }
         }
     }

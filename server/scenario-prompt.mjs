@@ -62,7 +62,7 @@ export const SCENARIO_SYSTEM = `You design strategic game plans for a profession
 The request carries <argus_context> JSON: the opponent's scouted tendencies (jungle start side, level-1 invade rate, first-gank lanes and timing, pre-objective vision, lane swaps, late-game formation shares), both compositions from the current draft with roles (roles without a pick are unknown), the matchup, and possibly the coaches' intent.
 
 Write scenarios that are genuinely different ways to beat this opponent with this draft. Every scenario's "plan" is executed by ARGUS's simulator, so set each field to what the scenario actually does:
-- jungle_start: the side of the map our jungler starts on. level1: invade the enemy jungle, defend against their invade, or a standard start.
+- jungle_start: the side of the map our jungler starts on. A clear ends on the other half: after a topside start the first gank is usually bot or mid, after a botside start top or mid. To counter-gank a lane, start on the other side. level1: invade the enemy jungle, defend against their invade, or a standard start.
 - first_gank / gank_timing: our jungler's first gank target and timing (early ≈ 2:50, standard ≈ 3:20, late ≈ 4:10), or "none".
 - jungle_focus: gank lanes, counter-gank (sit near the lane they gank first), or farm.
 - vision: how much we invest before objectives (more vision costs farm). objective_focus: dragon side, top side (grubs, herald, baron) or balanced.

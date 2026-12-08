@@ -1,16 +1,18 @@
 // The frame around the four steps: navigation, language, event handlers and start-up.
 import { $, A, matchup, ROLES, S, segValue, setSeg, showError, startEngine, updatePerf } from "./core.js";
-import { chooseDemoTeams, initDraftMeta, labelDraftMeta, loadFiles, loadLibraryGames, loadSamples, loadStored, onMatchupChange, renderDataMenu, resetToSamples } from "./data.js";
+import { chooseDemoTeams, initDraftMeta, labelDraftMeta, loadFiles, loadLibraryGames, loadSamples, loadStored, onMatchupChange, relabelMatchup, renderDataMenu, resetToSamples } from "./data.js";
 import { initMap, map, onMapHover, renderMacro } from "./scout.js";
-import { act, applyTeams, demoDraft, mayDiscard, newSeries, renderDraft, renderPool, restoreDiscarded, restoreSeries, setDraft } from "./draft.js";
-import { assistContext, buildReport } from "./context.js";
+import { act, applyTeams, demoDraft, mayDiscard, newSeries, nextGame, renderDraft, renderPool, restoreDiscarded, restoreSeries, setDraft, settingsChanged, undo } from "./draft.js";
+import { keepFocus, local } from "./dom.js";
+import { assistContext, buildReport, showsDemo } from "./context.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import { initBackground, relabelBackground, runHashHooks } from "./bg-ui.js";
 import { _debug as assistDebug, initAssist, onTabChange, refreshStatus as refreshAssistStatus, relabelAssist, setOpen as setAssistOpen } from "./assist.js";
 import { _debug as settingsDebug, initSettings, relabelSettings } from "./settings.js";
-import { _debug as scenarioDebug, demoPlans, initScenarios, renderScenarios, renderSimulation } from "./scenarios.js";
+import { _debug as scenarioDebug, demoPlans, initScenarios, renderScenarios } from "./scenarios.js";
+import { initSimulation, renderSimulation } from "./simulation.js";
 import { initLibrary, relabelLibrary } from "./library.js";
-import { enableDemo, initIntro, onIntroTab, relabelIntro } from "./intro.js";
+import { enableDemo, initIntro, onIntroTab, relabelIntro, startDemo } from "./intro.js";
 import { _debug as reportDebug, initReport } from "./report.js";
 
 const STEPS = ["macro", "draft", "scenarios", "simulate"];
@@ -44,7 +46,7 @@ function switchTab(name) {
 
 function relabel() {
   applyStatic();
-  $("d-roles").innerHTML = ["all", ...ROLES].map((r) => `<button data-role="${r}" class="${S.role === r ? "on" : ""}">${t(r === "all" ? "role_all" : r)}</button>`).join("");
+  keepFocus($("d-roles"), () => ($("d-roles").innerHTML = ["all", ...ROLES].map((r) => `<button data-role="${r}" class="${S.role === r ? "on" : ""}" aria-pressed="${S.role === r}">${t(r === "all" ? "role_all" : r)}</button>`).join("")));
   $("d-roles").querySelectorAll("button").forEach((b) => (b.onclick = () => { S.role = b.dataset.role; relabel(); renderPool(); }));
   if (S.team) renderMacro();
   if (S.draft) renderDraft();
@@ -57,6 +59,7 @@ function relabel() {
   relabelSettings();
   relabelLibrary();
   relabelIntro();
+  if (S.teams) relabelMatchup();
   labelDraftMeta();
   updatePerf();
 }
@@ -125,14 +128,20 @@ function wire() {
   $("d-apply-top").onclick = () => S.recs?.recs.length && act(() => A.draft_apply(S.recs.recs[0].champ));
   $("d-auto").onchange = () => setDraft(A.draft_state());
   $("d-search").oninput = renderPool;
-  $("d-undo").onclick = () => act(() => A.draft_undo());
+  $("d-undo").onclick = () => act(undo);
   $("d-skip").onclick = () => act(() => A.draft_skip_ban());
   $("d-reset").onclick = () => mayDiscard("reset_game_confirm") && act(() => A.draft_reset());
-  $("d-next").onclick = () => act(() => A.draft_next_game($("d-next-side").value));
+  $("d-next").onclick = () => act(nextGame);
+  for (const id of ["d-mode", "d-bo", "d-side", "d-first"]) $(id).onchange = settingsChanged;
+  // Back and forward: the address names the step.
+  window.addEventListener("hashchange", () => {
+    const step = STEPS.find((s) => new URLSearchParams(location.hash.slice(1)).has(s));
+    if (step && step !== currentTab) switchTab(step);
+  });
 }
 
 /** One click fills all four steps: the opponent, a drafted game, plans against them and their comparison. */
-async function fillSteps() {
+async function fillSteps(to) {
   await samplesLoaded;
   if (!mayDiscard("new_confirm")) return false;
   chooseDemoTeams();
@@ -141,7 +150,7 @@ async function fillSteps() {
   onMatchupChange();
   demoDraft();
   demoPlans();
-  switchTab("macro");
+  switchTab(to);
   return true;
 }
 let samplesLoaded = Promise.resolve();
@@ -154,14 +163,15 @@ async function boot() {
     await startEngine();
     initMap();
     wire();
-    initAssist({ getContext: assistContext, tab: "macro" });
+    initAssist({ getContext: assistContext, showsDemo, fillDemo: startDemo, tab: "macro" });
     initSettings({ onChange: refreshAssistStatus });
-    initScenarios({ A, getMatchup: matchup, switchTab, showError });
+    initScenarios({ switchTab });
+    initSimulation();
     initReport({ build: buildReport, showError });
     relabel();
     // On the first visit the app does not wait for all samples. Later the chosen teams may need any of them.
     let loadRest = null;
-    if (!(await loadStored())) loadRest = await loadSamples({ quick: localStorage.getItem("argus.them") === null });
+    if (!(await loadStored())) loadRest = await loadSamples({ quick: local.get("argus.them") === null });
     await initDraftMeta();
     initLibrary({ onLoad: loadLibraryGames, showError }); // not awaited: the app works without it
     const hash = new URLSearchParams(location.hash.slice(1));

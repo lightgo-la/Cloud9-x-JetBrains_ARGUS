@@ -131,10 +131,10 @@ impl Corpus {
     }
 }
 
-/// Champion statistics of the whole corpus, for the draft.
-pub fn draft_meta(corpus: &Corpus) -> DraftMeta {
+/// Champion statistics of the games since an ISO date, for the draft.
+pub fn draft_meta(corpus: &Corpus, since: &str) -> DraftMeta {
     let mut b = MetaBuilder::default();
-    for (g, roles) in corpus.games.iter().zip(&corpus.roles) {
+    for (g, roles) in corpus.games.iter().zip(&corpus.roles).filter(|(g, _)| g.started_at.as_str() >= since) {
         add_to_meta(&mut b, g, roles);
     }
     b.build()
@@ -178,7 +178,7 @@ pub fn write(corpus: &Corpus, out: &Path, since: &str) -> Result<Index, String> 
     let mut teams: Vec<IndexTeam> = teams.into_iter().map(|(name, (games, games_2026, last))| IndexTeam { name: name.into(), games, games_2026, last: last.into() }).collect();
     teams.sort_by(|a, b| b.last.cmp(&a.last).then(b.games.cmp(&a.games)));
     let index = Index { format: "argus-library/v1", source: "GRID", notice: NOTICE, teams, games };
-    io(&out.join("meta.json"), serde_json::to_string(&draft_meta(corpus)).map_err(|e| e.to_string())?)?;
+    io(&out.join("meta.json"), serde_json::to_string(&draft_meta(corpus, since)).map_err(|e| e.to_string())?)?;
     io(&out.join("index.json"), serde_json::to_string(&index).map_err(|e| e.to_string())?)?;
     Ok(index)
 }

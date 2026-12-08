@@ -210,7 +210,7 @@ fn auc(v: &mut [(f32, bool)]) -> f64 {
 /// Professional drafts replayed: is the champion they took among our ten? Only earlier games are known at each point.
 fn drafts(corpus: &argus_grid::library::Corpus, book: &mut Book) {
     use draft_core::search::Searcher;
-    use draft_core::{Action, ChampSet, ChampionDb, DraftState, MetaBuilder, PRO_ORDER, TeamContext};
+    use draft_core::{Action, ChampSet, ChampionDb, DraftState, MetaBuilder, TeamContext};
     const WARM_UP: usize = 300;
     let mut db = ChampionDb::builtin();
     let mut meta = MetaBuilder::default();
@@ -234,7 +234,26 @@ fn drafts(corpus: &argus_grid::library::Corpus, book: &mut Book) {
                 record[c as usize].1 += 1.0;
             }
         }
-        let standard = g.draft.len() == 20 && PRO_ORDER.iter().zip(&g.draft).all(|((s, a), m)| *s == m.side && (*a == Action::Ban) == m.ban);
+        let mut st = DraftState::new([locks.get(g.series_id.as_str()).copied().unwrap_or(ChampSet::EMPTY); 2]).starting(g.draft.first().map_or(Side::Blue, |m| m.side));
+        let standard = g.draft.len() == 20 && g.draft.iter().enumerate().all(|(i, m)| st.turn(i) == (m.side, if m.ban { Action::Ban } else { Action::Pick }));
+        if g.draft.len() == 20 {
+            // Two of 1,684 were recorded in another order.
+            book.gate("draft: professional drafts have one of the two orders", 0.995, standard, || argus_grid::convert::match_id(g));
+            let open = st;
+            let refused = g.draft.iter().find_map(|m| st.apply_checked(&db, db.lookup(&m.champion)?).err().map(|e| format!("{} {}: {e}", argus_grid::convert::match_id(g), m.champion)));
+            book.check("draft: every professional draft can be entered", refused.is_none(), || refused.clone().unwrap_or_default());
+            st = open;
+            if n >= WARM_UP {
+                // Roles as we would show them, with only earlier games known.
+                let mut known = ChampionDb::builtin();
+                meta.build().add_roles(&mut known);
+                for s in Side::BOTH {
+                    let team: Vec<_> = g.players.iter().zip(roles).filter(|(p, _)| p.side == s).filter_map(|(p, r)| Some((db.lookup(&p.champion)?, *r))).collect();
+                    let (seen, _) = draft_core::draft::likely_roles(&known, &team.iter().map(|t| t.0).collect::<Vec<_>>());
+                    book.gate("draft: all five roles of a professional team are recognised", 0.9, team.iter().zip(seen).all(|(t, r)| t.1.index() == r as usize), || format!("{} {s:?}", argus_grid::convert::match_id(g)));
+                }
+            }
+        }
         if n >= WARM_UP && standard {
             let m = meta.build();
             m.add_roles(&mut db);
@@ -242,7 +261,7 @@ fn drafts(corpus: &argus_grid::library::Corpus, book: &mut Book) {
             let comfort = |s: Side| (0..db.len()).map(|c| (played.get(&(g.teams[s.index()].id.as_str(), c as u16)).copied().unwrap_or(0.0) / 3.0).min(1.0)).collect::<Vec<f32>>();
             for (k, meta) in [Vec::new(), priority].into_iter().enumerate() {
                 let ctx = Side::BOTH.map(|s| TeamContext { comfort: comfort(s), meta: meta.clone(), ..Default::default() });
-                let mut st = DraftState::new([locks.get(g.series_id.as_str()).copied().unwrap_or(ChampSet::EMPTY); 2]);
+                let mut st = st;
                 for mv in &g.draft {
                     let Some(id) = db.lookup(&mv.champion) else { break };
                     let h = &mut hits[g.patch.starts_with("16.") as usize][k][mv.ban as usize];

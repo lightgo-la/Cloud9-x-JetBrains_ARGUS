@@ -83,10 +83,23 @@ pub struct Place {
 
 impl Norm {
     pub fn place(&self, code: Trait, value: f32, games: usize) -> Place {
-        let n = games as f32;
-        let certainty = n * self.rho / (1.0 + (n - 1.0).max(0.0) * self.rho);
-        let z = (certainty * (value - self.mean) / self.sd.max(1e-6)).clamp(-4.0, 4.0);
-        Place { code, value, league_mean: self.mean, z, percentile: normal_cdf(z), certainty }
+        Place::among(code, value, &[(self, games, value)]).unwrap_or(Place { code, value, league_mean: self.mean, z: 0.0, percentile: 0.5, certainty: 0.0 })
+    }
+}
+
+impl Place {
+    /// Games of several seasons: `parts` are each season's norm, number of games and the team's figure in them; `value` is the figure
+    /// over all games. The distances from each season's average are averaged, not the figures.
+    pub fn among(code: Trait, value: f32, parts: &[(&Norm, usize, f32)]) -> Option<Place> {
+        let n = parts.iter().map(|p| p.1).sum::<usize>() as f32;
+        if n == 0.0 {
+            return None;
+        }
+        let mean = |f: &dyn Fn(&Norm, f32) -> f32| parts.iter().map(|(norm, games, v)| *games as f32 * f(norm, *v)).sum::<f32>() / n;
+        let rho = mean(&|norm, _| norm.rho);
+        let certainty = n * rho / (1.0 + (n - 1.0).max(0.0) * rho);
+        let z = (certainty * mean(&|norm, v| (v - norm.mean) / norm.sd.max(1e-6))).clamp(-4.0, 4.0);
+        Some(Place { code, value, league_mean: mean(&|norm, _| norm.mean), z, percentile: normal_cdf(z), certainty })
     }
 }
 
@@ -109,6 +122,22 @@ mod tests {
         assert!(many.percentile > 0.9 && few.percentile < 0.65);
         let avg = norm.place(Trait::EnemyJungle, 0.10, 60);
         assert!((avg.percentile - 0.5).abs() < 1e-3 && avg.z == 0.0);
+    }
+
+    #[test]
+    fn every_season_is_held_against_its_own_average() {
+        // Wards fell from 1.33 to 0.86 a game: a team that was average in both years is average, whatever the mixed figure says.
+        let (a, b) = (BASELINE_2025.norm(Trait::ObjectiveVision), BASELINE_2026.norm(Trait::ObjectiveVision));
+        let mixed = (8.0 * a.mean + 32.0 * b.mean) / 40.0;
+        let p = Place::among(Trait::ObjectiveVision, mixed, &[(a, 8, a.mean), (b, 32, b.mean)]).unwrap();
+        assert!(p.z.abs() < 1e-3 && (p.percentile - 0.5).abs() < 1e-3 && (p.league_mean - mixed).abs() < 1e-3, "{p:?}");
+        // One standard deviation below in both years stays below.
+        let low = Place::among(Trait::ObjectiveVision, 0.0, &[(a, 8, a.mean - a.sd), (b, 32, b.mean - b.sd)]).unwrap();
+        assert!(low.z < -0.8 && low.z > -1.0, "{low:?}");
+        // One season alone: the same as before.
+        let (x, y) = (Place::among(Trait::ObjectiveVision, 0.7, &[(b, 20, 0.7)]).unwrap(), b.place(Trait::ObjectiveVision, 0.7, 20));
+        assert_eq!((x.z, x.percentile, x.certainty), (y.z, y.percentile, y.certainty));
+        assert!(Place::among(Trait::ObjectiveVision, 0.7, &[]).is_none());
     }
 
     #[test]

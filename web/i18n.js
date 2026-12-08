@@ -1,7 +1,8 @@
 // UI strings. English is the source; Korean is a display translation.
+import { local } from "./dom.js";
+
 const STR = {
   en: {
-    tagline: "Macro scouting × Fearless draft — one Rust core, one Wasm binary",
     synthetic: "Synthetic sample data (planted tendencies) — load real GRID / Riot files to replace",
     team: "Team", layer: "Layer", objective: "Objective", window: "Window (s)", side_filter: "Side",
     layer_paths: "Jungle paths 0:00–4:00", layer_wards: "Pre-objective wards", layer_presence: "Jungler presence 0:00–4:00",
@@ -30,7 +31,7 @@ const STR = {
     sim_basis_open: "Assumptions without a usable sample: level-1 invades, tempo, objective focus and how champion ratings turn into fights.",
     sim_same: "no noticeable difference from the baseline ({d})",
     ev_more: "{trait}: more than {pct} of pro teams", ev_less: "{trait}: less than {pct} of pro teams",
-    tpl_match_aggression_title: "Absorb their aggression", tpl_match_aggression_summary: "They fight early and live in the enemy jungle: path away, ward deep, be there for the counter-gank and take the game later.",
+    tpl_match_aggression_title: "Absorb their aggression", tpl_match_aggression_summary: "They fight early and live in the enemy jungle: clear towards the same side as they do, ward deep, be there for the counter-gank and take the game later.",
     tpl_press_passive_title: "Press a passive team", tpl_press_passive_summary: "They leave the early game alone: take their jungle side, gank their weakest lane first and cash in on the upper side.",
     tpl_avoid_vision_title: "Trade away from their vision", tpl_avoid_vision_summary: "They ward objectives more than others do: sweep early, do not walk into a lit river and trade for the other side of the map.",
     tpl_own_the_river_title: "Own the dark river", tpl_own_the_river_summary: "They invest little vision before objectives: be there a minute earlier, control the river and make every dragon a fight on our terms.",
@@ -78,9 +79,8 @@ const STR = {
     g_side: "Side lane", g_early: "Early game", g_dmg: "Damage",
     locked: "Fearless lock", locked_by: "Used in G{g} by {who}", banned: "Banned", picked: "Picked",
     history: "Previous games", adjustments: "Weights from scouting", adj_none: "No adjustment (link off or no opponent data).",
-    tbl_view: "Table view",
     err: "Error: {e}",
-    w_role_conflict: "Picks cannot cover five distinct roles",
+    w_role_conflict: "Unusual roles: the champion table does not know all five picks in the roles shown",
     w_ad_heavy: "AD-heavy ({v} physical) — enemy armor stacking becomes very efficient",
     w_ap_heavy: "AP-heavy ({v} magic) — enemy magic resist stacking becomes very efficient",
     w_no_frontline: "No real frontline (tank {v})",
@@ -123,7 +123,7 @@ const STR = {
     set_model: "Model",
     set_m_opus: "Claude Opus 5.5 — best analysis (recommended)", set_m_sonnet: "Claude Sonnet 5.5 — balanced, faster", set_m_haiku: "Claude Haiku 5.5 — fastest, lowest cost",
     set_remember: "Remember on this computer",
-    set_remember_help: "Saves the key in server/.argus-local.json (excluded from git). Unticked, it lasts until the server stops.",
+    set_remember_help: "Saves the key unencrypted in your user folder on this computer, outside the project. Unticked, it lasts until the server stops.",
     set_save: "Save & test", set_test: "Test connection", set_remove: "Remove key", set_testing: "Testing connection…",
     set_src_ui: "Connected with the key entered here ({hint})", set_src_remembered: "remembered on this computer",
     set_src_env: "Using the server's {name}. A key entered here takes priority.", set_src_none: "No API key yet — AI features are off until you add one.",
@@ -143,7 +143,7 @@ const STR = {
     bg_upload: "Choose image…", bg_remove: "Remove custom", bg_dim: "Darken custom image",
     bg_applied: "{name} applied as background", bg_rejected: "{name} does not meet the requirements",
     as_open: "AI Assist", as_title: "AI Assist", as_effort: "Depth", as_effort_low: "Fast (~30 s)", as_effort_medium: "Balanced (~40 s)", as_effort_high: "Deep (~60 s)",
-    as_clear: "Clear conversation", as_send: "Ask", as_stop: "Stop", as_thinking: "Thinking…",
+    as_clear: "Clear conversation", as_send: "Ask", as_stop: "Stop",
     as_placeholder: "Ask about strategy or tactics for what's on screen… (Enter to send, Shift+Enter for a new line)",
     as_empty: "Pick a quick question or ask your own. The analysis on this tab is sent with every question.",
     as_privacy: "What is sent: the analysis on screen (no files, no personal data), via your local ARGUS server to the AI service chosen in Settings. Usage is billed to the server's API key.",
@@ -179,9 +179,13 @@ const STR = {
     foot_about: "About ARGUS", foot_source: "Source code (MIT)", foot_event: "Made for Sky's The Limit, the Cloud9 x JetBrains hackathon",
     foot_riot: "ARGUS isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games and all associated properties are trademarks or registered trademarks of Riot Games, Inc.",
     as_empty_off: "This page has no AI server, so nothing is asked live. The questions above show example answers, written in advance for the demo (Team Azure against Red Lynx). For live answers, run ARGUS on your computer with your own API key.",
-    as_placeholder_off: "Live questions need ARGUS on your own computer.", as_example: "Example answer", as_example_note: "Written in advance for the demo matchup (Team Azure vs Red Lynx, sample games). Not a live AI answer.",
+    as_placeholder_off: "Live questions need ARGUS on your own computer.", as_example: "Example answer", as_example_off: "These numbers belong to the demo, which is not on screen.", as_example_fill: "Show the demo", as_example_note: "Written in advance for the demo matchup (Team Azure vs Red Lynx, sample games). Not a live AI answer.",
     sc_ai_off: "AI plans need ARGUS on your own computer with an API key. Plans from the data work here.", sc_empty_offline: "Get three data-driven plans instantly. Each plan can be edited and simulated.",
     sim_fill: "Create plans from the data and simulate",
+    first_pick: "First pick", comp_score: "score", map_windows: "{n} spawns · {w} wards", formation_meta: "{n} snapshots · average distance {d} · {p} of players in side lanes",
+    sim_outdated_title: "Results are out of date", sim_outdated: "The matchup, the draft, the data or a plan has changed since the last simulation.", sim_again: "Simulate again",
+    as_live_done: "The answer is ready.", as_live_error: "The question could not be answered.", req_save: "Saving", req_save_hint: "this browser does not allow it",
+    al_steps: "Steps", al_matchup: "Matchup", al_swap: "Swap the teams", al_map: "Map of Summoner's Rift with the paths or wards listed beside it",
     map_marks: "○ start · 1 2 3 minutes · ▶ 4:00", map_faint: "Faint: less frequent paths, point at one in the list",
     tab_macro: "Scout", tab_draft: "Draft", tab_scenarios: "Scenarios", tab_simulate: "Simulate",
     analyse: "Analyse", data_label: "{n} matches", data_label_sample: "{n} matches · sample data",
@@ -224,13 +228,17 @@ const STR = {
     pv_lane_swap_true: "Yes", pv_lane_swap_false: "No",
     pv_late_formation_one_three_one: "1-3-1", pv_late_formation_one_four: "1-4", pv_late_formation_grouped: "Grouped",
     pv_tempo_early: "Early game", pv_tempo_balanced: "Balanced", pv_tempo_scaling: "Scaling",
-    tpl_punish_gank_title: "Punish their first gank", tpl_punish_gank_summary: "Start on the side they gank first ({lane}, {share} of games) and counter-gank; play the rest standard.",
+    tpl_punish_gank_title: "Punish their first gank", tpl_punish_gank_summary: "Clear towards the lane they gank first ({lane}, {share} of games) and counter-gank. If they do not come, gank there ourselves.",
     tpl_early_tempo_title: "Out-tempo them early", tpl_early_tempo_summary: "Path away from their jungler, hit their most gankable lane first and take early dragons.",
     tpl_vision_control_title: "Out-vision and scale", tpl_vision_control_summary: "Farm safely, invest in vision before objectives and win late.",
     tpl_standard_control_title: "Standard control", tpl_standard_control_summary: "A general plan that does not depend on the opponent's habits, with the late-game formation that fits our composition.",
     ev_gank_share: "Their first gank goes {lane} in {pct} of games", ev_mean_first_gank_s: "Their average first gank: {t}", ev_invade_rate: "Level-1 invade rate {pct}",
-    ev_our_splitter: "Our best split-pusher side rating {v}", ev_teamfight_edge: "Teamfight edge (CC + tank) {v}", ev_ganks_unclear: "Their most common first-gank lane is only {pct}",
-    ev_early_edge: "Early-game edge {v}", ev_weakest_lane: "Their most gankable lane: {lane} (rating {v})", ev_their_topside_rate: "They start topside in {pct} of games",
+    ev_our_splitter: "Our best split-pusher rates {v} of 5 in a side lane",
+    ev_teamfight_edge_up: "We have more crowd control and tankiness (+{v} of 5 per champion)", ev_teamfight_edge_down: "They have more crowd control and tankiness (+{v} of 5 per champion)", ev_teamfight_edge_even: "Both teams are about equal in crowd control and tankiness",
+    ev_tuned: "Fitted to both drafts: {field} → {value} ({d} in the model)",
+    ev_ganks_unclear: "Their most common first-gank lane is only {pct}",
+    ev_early_edge_up: "We are stronger early (+{v} of 5 per champion)", ev_early_edge_down: "They are stronger early (+{v} of 5 per champion)", ev_early_edge_even: "Both teams are about equally strong early",
+    ev_weakest_lane: "Their easiest lane to gank: {lane} (holds out {v} of 5)", ev_their_topside_rate: "They start topside in {pct} of games",
     ev_their_dragon_wards: "They place {v} wards in the minute before dragon",
     sim_pick: "Scenarios to compare (max 3)", sim_settings: "Settings", sim_runs: "Games per plan", sim_seed: "Seed", sim_sens: "Find single changes that improve each plan",
     sim_run: "Run simulation", sim_caveat: "A heuristic model for comparing plans, built from the scouting tendencies and both drafts — not a prediction of real matches. Same seed = same luck for every plan.",
@@ -248,7 +256,6 @@ const STR = {
     ph_level1: "Level 1", ph_ganks: "First ganks", ph_lane_swap: "Lane swap", ph_objectives: "Early objectives", ph_late_game: "Late game & baron",
   },
   ko: {
-    tagline: "매크로 스카우팅 × 피어리스 드래프트 — Rust 코어 하나, Wasm 바이너리 하나",
     synthetic: "합성 샘플 데이터(성향을 심어 둔 가상 경기) — 실제 GRID / Riot 파일을 불러오면 교체됩니다",
     team: "팀", layer: "레이어", objective: "오브젝트", window: "구간(초)", side_filter: "진영",
     layer_paths: "정글 동선 0:00–4:00", layer_wards: "오브젝트 전 와드", layer_presence: "정글러 체류 0:00–4:00",
@@ -277,7 +284,7 @@ const STR = {
     sim_basis_open: "표본이 부족해 가정으로 둔 것: 1레벨 인베이드, 템포, 오브젝트 집중, 챔피언 평가가 교전에 미치는 영향.",
     sim_same: "기준과 눈에 띄는 차이 없음 ({d})",
     ev_more: "{trait}: 프로 팀의 {pct}보다 많음", ev_less: "{trait}: 프로 팀의 {pct}보다 적음",
-    tpl_match_aggression_title: "상대 공격성 받아치기", tpl_match_aggression_summary: "초반부터 싸우고 적 정글에 자주 들어오는 팀입니다. 반대편으로 돌며 깊은 시야를 잡고, 역갱으로 받아친 뒤 후반을 노립니다.",
+    tpl_match_aggression_title: "상대 공격성 받아치기", tpl_match_aggression_summary: "초반부터 싸우고 적 정글에 자주 들어오는 팀입니다. 상대와 같은 방향으로 돌며 깊은 시야를 잡고, 역갱으로 받아친 뒤 후반을 노립니다.",
     tpl_press_passive_title: "소극적인 팀 압박", tpl_press_passive_summary: "초반을 조용히 넘기는 팀입니다. 정글 주도권을 잡고 가장 약한 라인을 먼저 노린 뒤 상단 오브젝트로 이득을 굳힙니다.",
     tpl_avoid_vision_title: "상대 시야를 피해 교환", tpl_avoid_vision_summary: "오브젝트 전 시야에 남들보다 많이 투자하는 팀입니다. 일찍 와드를 지우고, 밝혀진 강으로 들어가지 말고 맵 반대편과 교환합니다.",
     tpl_own_the_river_title: "어두운 강 장악", tpl_own_the_river_summary: "오브젝트 전 시야가 적은 팀입니다. 1분 먼저 도착해 강을 장악하고, 드래곤마다 우리가 원하는 교전을 만듭니다.",
@@ -324,9 +331,8 @@ const STR = {
     g_side: "사이드", g_early: "초반", g_dmg: "딜량",
     locked: "피어리스 잠금", locked_by: "{g}세트에 {who} 사용", banned: "밴됨", picked: "픽됨",
     history: "이전 세트", adjustments: "스카우팅에서 온 가중치", adj_none: "조정 없음(연동 꺼짐 또는 상대 데이터 없음).",
-    tbl_view: "표로 보기",
     err: "오류: {e}",
-    w_role_conflict: "다섯 역할을 서로 다르게 배정할 수 없는 픽입니다",
+    w_role_conflict: "특이한 역할: 표시된 역할로 쓰인다고 챔피언 표에 없는 픽이 있습니다",
     w_ad_heavy: "AD 편중 (물리 {v}) — 상대의 방어력 아이템 효율이 급증합니다",
     w_ap_heavy: "AP 편중 (마법 {v}) — 상대의 마법 저항 아이템 효율이 급증합니다",
     w_no_frontline: "제대로 된 앞라인이 없습니다 (탱킹 {v})",
@@ -369,7 +375,7 @@ const STR = {
     set_model: "모델",
     set_m_opus: "Claude Opus 5.5 — 분석 품질 최고 (추천)", set_m_sonnet: "Claude Sonnet 5.5 — 균형, 더 빠름", set_m_haiku: "Claude Haiku 5.5 — 가장 빠르고 저렴",
     set_remember: "이 컴퓨터에 기억",
-    set_remember_help: "키를 server/.argus-local.json에 저장합니다(git 제외). 끄면 서버를 끌 때까지만 유지됩니다.",
+    set_remember_help: "키를 이 컴퓨터의 사용자 폴더에 암호화 없이 저장합니다(프로젝트 폴더 밖). 끄면 서버를 끌 때까지만 유지됩니다.",
     set_save: "저장 후 테스트", set_test: "연결 테스트", set_remove: "키 삭제", set_testing: "연결 확인 중…",
     set_src_ui: "여기서 입력한 키로 연결됨 ({hint})", set_src_remembered: "이 컴퓨터에 기억됨",
     set_src_env: "서버의 {name}을(를) 사용 중입니다. 여기서 키를 입력하면 그 키가 우선합니다.", set_src_none: "아직 API 키가 없습니다 — 키를 넣기 전까지 AI 기능은 꺼져 있습니다.",
@@ -389,7 +395,7 @@ const STR = {
     bg_upload: "이미지 선택…", bg_remove: "커스텀 삭제", bg_dim: "커스텀 이미지 어둡게",
     bg_applied: "{name}을(를) 배경으로 적용했습니다", bg_rejected: "{name}은(는) 요건을 만족하지 않습니다",
     as_open: "AI 어시스트", as_title: "AI 어시스트", as_effort: "분석 깊이", as_effort_low: "빠르게 (~30초)", as_effort_medium: "균형 (~40초)", as_effort_high: "깊게 (~60초)",
-    as_clear: "대화 지우기", as_send: "질문", as_stop: "중지", as_thinking: "생각하는 중…",
+    as_clear: "대화 지우기", as_send: "질문", as_stop: "중지",
     as_placeholder: "화면의 분석에 대해 전략·전술을 물어보세요… (Enter 전송, Shift+Enter 줄바꿈)",
     as_empty: "빠른 질문을 고르거나 직접 물어보세요. 이 탭의 분석 결과가 질문마다 함께 전송됩니다.",
     as_privacy: "전송 내용: 화면의 분석 결과(파일·개인정보 없음)를 로컬 ARGUS 서버를 거쳐 설정에서 고른 AI 서비스로 보냅니다. 사용량은 서버의 API 키로 과금됩니다.",
@@ -425,9 +431,13 @@ const STR = {
     foot_about: "ARGUS 소개", foot_source: "소스 코드(MIT)", foot_event: "Cloud9 x JetBrains 해커톤 Sky's The Limit 출품작",
     foot_riot: "ARGUS는 Riot Games의 승인을 받지 않았으며, Riot Games 또는 Riot Games 자산의 제작·관리에 공식적으로 참여한 사람의 견해나 의견을 반영하지 않습니다. Riot Games와 모든 관련 자산은 Riot Games, Inc.의 상표 또는 등록 상표입니다.",
     as_empty_off: "이 페이지에는 AI 서버가 없어 실시간 질문을 할 수 없습니다. 위 질문을 누르면 데모(Team Azure 대 Red Lynx)용으로 미리 써 둔 예시 답변이 나옵니다. 실시간 답변은 내 컴퓨터에서 ARGUS를 실행하고 API 키를 넣으면 됩니다.",
-    as_placeholder_off: "실시간 질문은 내 컴퓨터에서 ARGUS를 실행해야 합니다.", as_example: "예시 답변", as_example_note: "데모 매치업(Team Azure 대 Red Lynx, 샘플 경기)용으로 미리 쓴 답변이며, 실시간 AI 답변이 아닙니다.",
+    as_placeholder_off: "실시간 질문은 내 컴퓨터에서 ARGUS를 실행해야 합니다.", as_example: "예시 답변", as_example_off: "이 수치는 데모의 것이며, 지금 화면과 다릅니다.", as_example_fill: "데모 채우기", as_example_note: "데모 매치업(Team Azure 대 Red Lynx, 샘플 경기)용으로 미리 쓴 답변이며, 실시간 AI 답변이 아닙니다.",
     sc_ai_off: "AI 플랜은 내 컴퓨터에서 ARGUS를 실행하고 API 키를 넣어야 쓸 수 있습니다. 데이터 기반 플랜은 여기서도 됩니다.", sc_empty_offline: "데이터 기반 플랜 3개를 바로 받으세요. 각 플랜은 수정하고 시뮬레이션할 수 있습니다.",
     sim_fill: "데이터로 플랜을 만들어 시뮬레이션",
+    first_pick: "선픽", comp_score: "점수", map_windows: "생성 {n}회 · 와드 {w}개", formation_meta: "스냅샷 {n}개 · 평균 거리 {d} · 사이드 라인 인원 {p}",
+    sim_outdated_title: "이전 결과입니다", sim_outdated: "마지막 시뮬레이션 이후 매치업, 드래프트, 데이터 또는 플랜이 바뀌었습니다.", sim_again: "다시 시뮬레이션",
+    as_live_done: "답변이 준비됐습니다.", as_live_error: "질문에 답하지 못했습니다.", req_save: "저장", req_save_hint: "이 브라우저에서는 저장할 수 없음",
+    al_steps: "단계", al_matchup: "매치업", al_swap: "두 팀 바꾸기", al_map: "옆 목록의 동선이나 와드를 그린 소환사의 협곡 지도",
     map_marks: "○ 시작 · 1 2 3 경과 분 · ▶ 4:00", map_faint: "흐린 선: 덜 쓰는 동선, 목록에서 가리키면 강조",
     tab_macro: "스카우팅", tab_draft: "드래프트", tab_scenarios: "전략 시나리오", tab_simulate: "시뮬레이션",
     analyse: "분석 대상", data_label: "경기 {n}개", data_label_sample: "경기 {n}개 · 샘플 데이터",
@@ -470,13 +480,17 @@ const STR = {
     pv_lane_swap_true: "예", pv_lane_swap_false: "아니오",
     pv_late_formation_one_three_one: "1-3-1", pv_late_formation_one_four: "1-4", pv_late_formation_grouped: "뭉침",
     pv_tempo_early: "초반 지향", pv_tempo_balanced: "균형", pv_tempo_scaling: "후반 지향",
-    tpl_punish_gank_title: "상대 첫 갱 응징", tpl_punish_gank_summary: "상대가 먼저 갱 오는 쪽({lane}, 경기의 {share})에서 시작해 역갱을 노리고, 나머지는 표준 운영.",
+    tpl_punish_gank_title: "상대 첫 갱 응징", tpl_punish_gank_summary: "상대가 먼저 갱 오는 라인({lane}, 경기의 {share}) 쪽으로 정글을 돌아 역갱을 노립니다. 오지 않으면 우리가 그 라인을 갱킹합니다.",
     tpl_early_tempo_title: "초반 템포 압도", tpl_early_tempo_summary: "상대 정글 반대편으로 돌고, 가장 갱에 약한 라인을 먼저 노린 뒤 초반 드래곤을 가져간다.",
     tpl_vision_control_title: "시야 장악 후 후반", tpl_vision_control_summary: "안전하게 성장하며 오브젝트 전 시야에 투자해 후반에 이긴다.",
     tpl_standard_control_title: "표준 운영", tpl_standard_control_summary: "상대 습관에 기대지 않는 일반 플랜. 후반 대형은 우리 조합에 맞춤.",
     ev_gank_share: "상대 첫 갱이 경기의 {pct}에서 {lane}로 감", ev_mean_first_gank_s: "상대 평균 첫 갱 시각: {t}", ev_invade_rate: "1레벨 인베이드 비율 {pct}",
-    ev_our_splitter: "우리 최고 스플릿 라이너의 사이드 평가 {v}", ev_teamfight_edge: "한타 우위(CC+탱킹) {v}", ev_ganks_unclear: "가장 흔한 첫 갱 라인도 {pct}에 그침",
-    ev_early_edge: "초반 우위 {v}", ev_weakest_lane: "상대에서 갱에 가장 약한 라인: {lane} (평가 {v})", ev_their_topside_rate: "상대가 경기의 {pct}에서 탑사이드 시작",
+    ev_our_splitter: "우리 최고 스플릿 라이너의 사이드 평점: 5점 중 {v}",
+    ev_teamfight_edge_up: "군중 제어와 탱킹은 우리가 더 강함(챔피언 평균 5점 중 +{v})", ev_teamfight_edge_down: "군중 제어와 탱킹은 상대가 더 강함(챔피언 평균 5점 중 +{v})", ev_teamfight_edge_even: "군중 제어와 탱킹은 두 팀이 비슷함",
+    ev_tuned: "두 조합에 맞춰 조정: {field} → {value} (모델에서 {d})",
+    ev_ganks_unclear: "가장 흔한 첫 갱 라인도 {pct}에 그침",
+    ev_early_edge_up: "초반은 우리가 더 강함(챔피언 평균 5점 중 +{v})", ev_early_edge_down: "초반은 상대가 더 강함(챔피언 평균 5점 중 +{v})", ev_early_edge_even: "초반 힘은 두 팀이 비슷함",
+    ev_weakest_lane: "상대에서 갱에 가장 약한 라인: {lane} (버티는 힘 5점 중 {v})", ev_their_topside_rate: "상대가 경기의 {pct}에서 탑사이드 시작",
     ev_their_dragon_wards: "상대가 드래곤 1분 전 와드 {v}개 설치",
     sim_pick: "비교할 시나리오(최대 3개)", sim_settings: "설정", sim_runs: "플랜당 경기 수", sim_seed: "시드", sim_sens: "플랜별로 한 가지만 바꿔 좋아지는 변경 찾기",
     sim_run: "시뮬레이션 실행", sim_caveat: "스카우팅 성향과 양 팀 드래프트로 만든 플랜 비교용 휴리스틱 모델이며, 실제 경기 예측이 아닙니다. 같은 시드면 모든 플랜이 같은 운을 겪습니다.",
@@ -495,10 +509,10 @@ const STR = {
   },
 };
 
-let lang = localStorage.getItem("argus.lang") || "en";
+let lang = local.get("argus.lang") || "en";
 
 export function getLang() { return lang; }
-export function setLang(l) { lang = STR[l] ? l : "en"; localStorage.setItem("argus.lang", lang); }
+export function setLang(l) { lang = STR[l] ? l : "en"; local.set("argus.lang", lang); }
 
 export function t(key, vars = {}) {
   const s = (STR[lang] && STR[lang][key]) ?? STR.en[key] ?? key;
@@ -508,5 +522,6 @@ export function t(key, vars = {}) {
 export function applyStatic(root = document) {
   root.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
   root.querySelectorAll("[data-i18n-ph]").forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
+  root.querySelectorAll("[data-i18n-label]").forEach((el) => { el.setAttribute("aria-label", t(el.dataset.i18nLabel)); });
   document.documentElement.lang = lang;
 }

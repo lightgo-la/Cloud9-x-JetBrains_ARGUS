@@ -8,7 +8,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { startMock } from "./mock_anthropic.mjs";
-import { UsageMeter } from "../../server/pricing.mjs";
+import { billed, costUsd, UsageMeter } from "../../server/pricing.mjs";
+import { forClaude } from "../../server/providers.mjs";
 import { validateAssist } from "../../server/server.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -23,7 +24,8 @@ before(async () => {
   const env = { ...process.env, PORT: String(PORT), ANTHROPIC_BASE_URL: `http://127.0.0.1:${mock.port}`, ANTHROPIC_API_KEY: "test-key", ARGUS_LOCAL_CONFIG: LOCAL };
   // Never let tests pick up a real credential, proxy or injected header from the shell
   // (an IDE agent shell can carry ANTHROPIC_AUTH_TOKEN / ANTHROPIC_CUSTOM_HEADERS).
-  for (const k of ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE"]) delete env[k];
+  Object.assign(env, { APPDATA: path.join(ROOT, "target/empty-home"), XDG_CONFIG_HOME: path.join(ROOT, "target/empty-home") });
+  for (const k of ["ANTHROPIC_CONFIG_DIR", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE"]) delete env[k];
   proc = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
   await new Promise((resolve, reject) => {
     proc.stdout.on("data", (d) => String(d).includes("ARGUS on") && resolve());
@@ -474,7 +476,7 @@ test("settings deep test: a real tiny call, and structured outputs being unavail
   const sent = mock.requests[n].body;
   assert.equal(sent.output_config.format.type, "json_schema");
   assert.equal(sent.output_config.effort, "low");
-  assert.notEqual(sent.stream, true);
+  assert.deepEqual([sent.stream, sent.fallbacks, sent.thinking.display], [true, "default", "summarized"], "asked the same way as a real question");
   mock.flags.rejectStructured = true;
   try {
     const bad = await deep();
@@ -485,4 +487,85 @@ test("settings deep test: a real tiny call, and structured outputs being unavail
   }
   const quick = await testKey();
   assert.equal(quick.deep, undefined, "the quick test still makes no generation call");
+});
+
+// ------------------------------------------------------------------ a fallback in mid-answer, broken streams, several at once
+
+const scenariosOf = async (intent, count = 3) => {
+  const res = await fetch(`${BASE}/api/scenarios`, { method: "POST", headers: json, body: JSON.stringify({ lang: "en", effort: "low", count, intent, context: { opponent_team: "Red Lynx" } }) });
+  return (await res.text()).split("\n\n").map((c) => /^event: (\w+)\ndata: (.*)$/s.exec(c.trim())).filter(Boolean).map((m) => ({ event: m[1], data: JSON.parse(m[2]) }));
+};
+const spent = async () => (await (await fetch(`${BASE}/api/settings`, { headers: json })).json()).spend_usd;
+
+test("scenarios: a fallback model writes on in mid-answer, and every attempt is paid for", async () => {
+  const before = await spent();
+  const events = await scenariosOf("[[midfallback]]");
+  const done = events.find((e) => e.event === "done");
+  assert.ok(done, JSON.stringify(events.at(-1)));
+  assert.equal(done.data.scenarios.length, 3);
+  assert.equal(events.filter((e) => e.event === "scenario").length, 3, "what was shown stays");
+  assert.equal(events.some((e) => e.event === "reset"), false);
+  const want = costUsd({ input_tokens: 1000, output_tokens: 500 }, "claude-opus-5-5") + costUsd({ input_tokens: 1000, output_tokens: 900 }, "claude-opus-4-8");
+  assert.ok(Math.abs(done.data.usage.cost_usd - want) < 1e-9 && Math.abs((await spent()) - before - want) < 2e-5, `${done.data.usage.cost_usd} vs ${want}`);
+  assert.deepEqual([done.data.usage.input_tokens, done.data.usage.output_tokens], [2000, 1400]);
+});
+
+test("scenarios: a fallback model that starts over is understood, too", async () => {
+  const events = await scenariosOf("[[midfallback]] [[restart]]");
+  assert.equal(events.at(-1).event, "done", JSON.stringify(events.at(-1)));
+  assert.equal(events.at(-1).data.scenarios.length, 3);
+  assert.equal(events.at(-2).event, "reset", "the half shown before is withdrawn");
+});
+
+test("a conversation goes on after a fallback in mid-answer", async () => {
+  const first = await sse(ask([{ role: "user", content: "[[midfallback]]" }]));
+  const done = first.events.at(-1);
+  assert.deepEqual(done.data.content.map((b) => b.type), ["thinking", "text", "fallback", "thinking", "text"]);
+  const next = await sse(ask([{ role: "user", content: done.data.user_content }, { role: "assistant", content: done.data.content }, { role: "user", content: "and then?" }]));
+  assert.equal(next.events.at(-1).event, "done", JSON.stringify(next.events.at(-1)));
+  assert.deepEqual(mock.requests.at(-1).body.messages[1].content.map((b) => b.type), ["text", "fallback", "thinking", "text"]);
+});
+
+test("earlier turns for Claude: no foreign blocks, no empty text", () => {
+  const turn = (content) => forClaude([{ role: "assistant", content }])[0].content;
+  assert.deepEqual(turn([{ type: "text", text: "a" }]), [{ type: "text", text: "a" }]);
+  const cut = turn([{ type: "text", text: "" }, { type: "replay", provider: "openai", items: [] }]);
+  assert.equal(cut.length, 1);
+  assert.ok(cut[0].text.length > 0);
+  const own = [{ type: "thinking", signature: "s" }, { type: "text", text: "a" }];
+  assert.deepEqual(turn(own), own);
+});
+
+test("an answer that breaks in the middle is named for what it is", async () => {
+  for (const [marker, kind] of [["[[overloaded]]", "server"], ["[[dropped]]", "network"]]) {
+    const r = await sse(ask([{ role: "user", content: marker }]));
+    assert.deepEqual([r.events.at(-1).event, r.events.at(-1).data.kind], ["error", kind], JSON.stringify(r.events.at(-1)));
+    assert.ok(textOf(r.events).length > 0);
+  }
+});
+
+test("budget: several questions at once cannot pass it together", async () => {
+  await postSettings({ reset_spend: true, budget_usd: 0.01 });
+  try {
+    const all = await Promise.all(Array.from({ length: 8 }, () => sse(ask([{ role: "user", content: "[[slow]]" }]))));
+    assert.deepEqual(all.map((r) => r.status).sort(), [200, 402, 402, 402, 402, 402, 402, 402]);
+    await postSettings({ reset_spend: true, budget_usd: 5 });
+    const two = await Promise.all([1, 2].map(() => sse(ask([{ role: "user", content: "hi" }]))));
+    assert.deepEqual(two.map((r) => r.status), [200, 200], "a budget with room lets both through");
+    await postSettings({ reset_spend: true, budget_usd: 0.1 });
+    assert.equal((await sse(ask([{ role: "user", content: "hi" }]))).status, 200, "nothing stays reserved");
+  } finally {
+    await postSettings({ reset_spend: true, budget_usd: null });
+  }
+});
+
+test("cost: one attempt or several", () => {
+  const u = { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  assert.equal(billed(u, "claude-opus-5-5").cost, costUsd(u, "claude-opus-5-5"));
+  assert.equal(billed({ ...u, iterations: [{ type: "message", model: "claude-opus-5-5", ...u }] }, "claude-opus-5-5").cost, costUsd(u, "claude-opus-5-5"));
+  assert.equal(billed(undefined, "claude-opus-5-5").cost, 0);
+});
+
+test("a JSON body that is no object is answered", async () => {
+  for (const url of ["/api/assist", "/api/scenarios", "/api/settings"]) assert.equal((await fetch(`${BASE}${url}`, { method: "POST", headers: json, body: "null" })).status, 400);
 });

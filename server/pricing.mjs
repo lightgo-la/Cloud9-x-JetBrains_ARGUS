@@ -35,6 +35,19 @@ export function costUsd(usage, model) {
   return Math.round(c * 1e5) / 1e5;
 }
 
+const COUNTS = ["input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"];
+/**
+ * Tokens and cost of a whole answer. If a model declined and another one took over, the top-level figures are those of the last one only;
+ * `iterations` lists every attempt with its model. A decline before any output is not always billed, but it is counted: better a
+ * little too much than a budget that does not hold.
+ */
+export function billed(usage, model) {
+  const attempts = (usage?.iterations ?? []).filter((i) => i.type === "message" || i.type === "fallback_message");
+  const all = attempts.length > 1 ? attempts : [{ ...usage, model }];
+  const sum = (k) => all.reduce((n, a) => n + (a[k] ?? 0), 0);
+  return { ...Object.fromEntries(COUNTS.map((k) => [k, sum(k)])), cost: Math.round(all.reduce((c, a) => c + costUsd(a, a.model ?? model), 0) * 1e5) / 1e5 };
+}
+
 /**
  * Follows a Messages stream so that an answer that never finishes (Stop, closed page, broken connection)
  * can still be priced. Input tokens are reported when the stream starts; output tokens only at the end,
@@ -42,7 +55,6 @@ export function costUsd(usage, model) {
  * so a stop in the middle of long thinking is underestimated.
  */
 export class UsageMeter {
-  settled = false; // the final usage was recorded; nothing left to estimate
   #usage = null;
   #seen = 0;
   #final = false;

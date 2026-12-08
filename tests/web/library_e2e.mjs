@@ -63,11 +63,26 @@ try {
   check("choosing teams loads their games of the season", !!(await until(`__argus.S.grid`)) && (await ev(`JSON.parse(__argus.A.matches()).length`)) === games.filter((g) => g.patch.startsWith("16.") && (g.teams.includes("Red Lynx") || g.teams.includes("Stormbreak"))).length, status);
   check("the teams become the matchup", (await ev(`document.getElementById("g-us").value + "|" + document.getElementById("g-them").value`)) === "Red Lynx|Stormbreak" && !!want("Red Lynx"));
   const league = await call(() => ({ rows: document.querySelectorAll("#m-league .league-row").length, text: document.getElementById("m-league").textContent, cards: document.getElementById("m-insights").textContent, season: __argus.S.profile.league_season }));
-  check("the team is compared with professional teams", league.rows === 8 && league.season === 2026 && /% of teams/.test(league.text), JSON.stringify(league).slice(0, 200));
+  check("the team is compared with professional teams", league.rows === 8 && league.season === "2026" && /% of teams/.test(league.text), JSON.stringify(league).slice(0, 200));
   check("vision says control wards, the gank lane is not sold as a habit", /control wards/.test(league.cards) && /no gank-lane habit/.test(league.cards));
   const ai = await call(() => { const c = __argus.assistContext("macro"); return { note: c.data_note, n: c.compared_with_professional_teams?.traits.length }; });
   check("the AI gets the comparison", ai.n === 8 && /GRID/.test(ai.note));
   await shot("library-scout.png");
+
+  // ---- all seasons together, and a damaged game
+  await call(() => { const e = document.getElementById("lib-season"); e.value = ""; e.dispatchEvent(new Event("change")); document.getElementById("lib-load").click(); });
+  check("games of two seasons are held against both", !!(await until(`__argus.S.profile.league_season === "2025/2026"`)) && (await ev(`document.querySelectorAll("#m-league .league-row").length`)) === 8, await ev(`document.querySelector("#m-league h2")?.textContent`));
+  const loaded = () => ev(`[document.getElementById("data-label").textContent, JSON.parse(__argus.A.matches()).length, __argus.S.profile.games].join("|")`);
+  await until(`!document.getElementById("lib-load").disabled`); // the games are stored before the next load may start
+  const before = await loaded();
+  const victim = path.join(LIB, "games", `${games.find((g) => g.teams.includes("Red Lynx")).id}.json`), good = readFileSync(victim, "utf8");
+  writeFileSync(victim, good.slice(0, good.length / 2));
+  await ev(`(document.getElementById("lib-load").click(), true)`);
+  check("a damaged game is named and nothing is replaced", !!(await until(`!document.getElementById("error").hidden`)) && (await ev(`document.getElementById("error").textContent`)).includes("GRID-") && (await loaded()) === before, `${await loaded()} / ${before} / ${await ev(`document.getElementById("error").textContent.slice(0, 200)`)}`);
+  check("... and the menu is ready for another try", await ev(`!document.getElementById("lib-load").disabled && !/Loading/.test(document.getElementById("lib-status").textContent)`));
+  writeFileSync(victim, good);
+  await call(() => { const e = document.getElementById("lib-season"); e.value = "16"; e.dispatchEvent(new Event("change")); document.getElementById("lib-load").click(); });
+  await until(`__argus.S.profile.league_season === "2026" && document.getElementById("error").hidden`);
 
   // ---- draft
   await ev(`__argus.switchTab("draft"); true`);

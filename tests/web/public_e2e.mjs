@@ -29,10 +29,11 @@ try {
   const { send, ev, until, shot, open } = browser;
   await send("Emulation.setFocusEmulationEnabled", { enabled: true });
   const asked = []; // dialogs
+  let accept = true;
   browser.on((m) => {
     if (m.method !== "Page.javascriptDialogOpening") return;
     asked.push(m.params.message);
-    send("Page.handleJavaScriptDialog", { accept: asked.length > 1 }); // the first one is declined
+    send("Page.handleJavaScriptDialog", { accept });
   });
   const visible = (id) => ev(`(() => { const e = document.getElementById("${id}"); return !!e && e.getClientRects().length > 0 })()`);
   const text = (id) => ev(`document.getElementById("${id}").textContent`);
@@ -63,11 +64,36 @@ try {
   check("scenarios: an empty step offers plans from the data", (await ev(`document.querySelectorAll(".sc-card").length`)) === 3);
   await ev(`(window.__argus.scenarios.reset(), true)`);
 
+  // An example answer about numbers that are not on screen says so and can bring them up.
+  const example = async (name) => {
+    await tab(name);
+    await click("#assist-clear");
+    await click("#assist-quick [data-q]");
+    return ev(`!!document.querySelector("#assist-msgs-${name} [data-fill-demo]")`);
+  };
+  await ev(`(window.__argus.setAssistOpen(true), true)`);
+  check("example answers: Scout shows its numbers from the start, the other steps do not", !(await example("macro")) && (await example("draft")) && (await example("scenarios")) && (await example("simulate")));
+  await click("#assist-msgs-simulate [data-fill-demo]");
+  check("example answers: the demo can be filled from there, on the same step", !!(await until(`document.querySelectorAll(".sim-card").length === 4 && document.getElementById("tab-simulate").classList.contains("on") && !document.querySelector("[data-demo-off]")`)));
+  check("example answers: now they match every step", !(await example("draft")) && !(await example("scenarios")) && !(await example("simulate")));
+  await click("#m-who [data-value=us]");
+  check("example answers: looking at our own team is noticed", await example("macro"));
+  await click("#m-who [data-value=them]");
+  await ev(`(() => { document.querySelectorAll("#assist-clear").forEach(b => b.click()); for (const t of ["macro", "draft", "scenarios", "simulate"]) document.getElementById("assist-msgs-" + t).innerHTML = ""; window.__argus.setAssistOpen(false); window.__argus.scenarios.reset(); return true })()`);
+  await click("#intro-close");
+  await click("#intro-open");
+  await tab("draft");
+  await click("#d-reset");
+  check("set up for the next part", (await ev(`window.__argus.S.draft.step`)) === 0);
+
   // The demo asks before it replaces a draft, then fills everything.
   await tab("draft");
   await click("#d-apply-top");
+  asked.length = 0;
+  accept = false;
   await click("#intro-demo");
   check("the demo asks before replacing a draft in progress", !!(await until(`!document.getElementById("intro-demo").disabled`)) && asked.length === 1);
+  accept = true;
   check("declined: the draft is kept and no plans appear", (await ev(`window.__argus.S.draft.step`)) === 1 && (await ev(`window.__argus.scenarios.lib.length`)) === 0);
   await ev(`(() => { const s = document.getElementById("g-them"); s.value = [...s.options].find(o => o.value && !["Team Azure", "Red Lynx"].includes(o.value)).value; s.onchange(); return true })()`);
   await click("#intro-demo");
@@ -89,13 +115,14 @@ try {
   const time = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
   const m = ctx.macro, j = m.jungle, f = m.late_game_formation, [us, them] = [ctx.draft.compositions.blue, ctx.draft.compositions.red];
   const opp = ctx.scenarios.simulator_inputs.opponent, plans = ctx.simulate.results;
+  const fitted = /\+(\d\.\d)%p/.exec(ctx.scenarios.scenarios[0].evidence.find((e) => e.startsWith("Fitted")))?.[1] ?? "nothing was fitted";
   const row = (values) => `| ${values.join(" | ")} |`;
   const facts = {
     game_plan: [pct(f.one_three_one), f.snapshots.toLocaleString("en"), pct(f.grouped), m.dragon_vision.wards_per_window, m.dragon_vision.windows, m.dragon_vision.league_average_wards_per_window, pct(m.bot_laner.mid_after_14_rate), j.start_side.botside, j.first_gank_counts.top, time(j.mean_first_gank_s.top), j.level1_invades, m.games],
     early_counter: [j.first_gank_counts.top, j.level1_invades, j.start_side.botside, time(j.mean_first_gank_s.top), j.first_gank_counts.mid, m.dragon_vision.wards_per_window],
-    win_cons: [...["cc", "tank", "side", "early"].map((k) => row([us.totals[k], them.totals[k]])), pct(us.physical_share), pct(f.one_three_one), ...["Maokai", "Gnar", "Tristana", "Aurora"].map((c) => (ctx.draft.picks.blue.includes(c) ? c : `${c} is not in the draft`))],
-    best_fit: [pct(opp.gank_share[0]), us.totals.cc + us.totals.tank, them.totals.cc + them.totals.tank, pct(opp.invade_rate), pct(opp.formation[0] + opp.formation[1])],
-    compare: [...["level1", "ganks", "objectives", "late_game"].map((p) => row(plans.slice(0, 3).map((r) => signed(r.gold_contribution_by_phase[p])))), row(plans.slice(0, 3).map((r) => pct(r.win_rate, 1))), `+${(Math.max(...plans.flatMap((r) => r.tuning_suggestions.map((g) => g.delta_win))) * 100).toFixed(1)}`],
+    win_cons: [...["cc", "tank", "side", "early"].map((k) => row([us.totals[k], them.totals[k]])), pct(us.physical_share), pct(f.one_three_one), ...["Gnar", "Poppy", "Irelia", "Sylas", "Ziggs"].map((c) => (ctx.draft.picks.blue.includes(c) ? c : `${c} is not in the draft`))],
+    best_fit: [pct(opp.gank_share[0]), us.totals.cc + us.totals.tank, them.totals.cc + them.totals.tank, fitted, pct(opp.formation[0] + opp.formation[1])],
+    compare: [...["level1", "ganks", "objectives", "late_game"].map((p) => row(plans.slice(0, 3).map((r) => signed(r.gold_contribution_by_phase[p])))), row(plans.slice(0, 3).map((r) => pct(r.win_rate, 1))), pct(plans[3].win_rate, 1), (plans[0].tuning_suggestions[0].delta_win * 100).toFixed(1)],
   };
   for (const [key, values] of Object.entries(facts)) {
     for (const lang of ["en", "ko"]) {
@@ -104,8 +131,12 @@ try {
     }
   }
   check("every example is checked", Object.keys(EXAMPLES).every((k) => facts[k]));
-  const best = plans.slice(0, 3).flatMap((r, i) => r.tuning_suggestions.map((g) => ({ i, ...g }))).sort((a, b) => b.delta_win - a.delta_win)[0];
-  check("the claims behind the advice hold", j.first_gank_counts.mid === j.first_gank_counts.bot && m.bot_laner.lane_swap_rate === 0 && them.roles.some((r) => r.role === "top" && r.champion === "Fiora") && best.i === 0 && best.field === "first_gank" && best.value === "top" && ctx.scenarios.scenarios.filter((s) => s.plan.level1 === "defend").length === 1 && ctx.scenarios.scenarios[0].plan.level1 === "defend" && Math.max(...plans.slice(0, 3).map((r) => r.win_rate)) - Math.min(...plans.slice(0, 3).map((r) => r.win_rate)) <= 0.0051);
+  const [punish, split, trade] = plans, p = ctx.scenarios.scenarios.map((s) => s.plan);
+  check("the claims behind the advice hold", j.first_gank_counts.mid === j.first_gank_counts.bot && m.bot_laner.lane_swap_rate === 0 && them.roles.some((r) => r.role === "top" && r.champion === "Camille")
+    && p[0].first_gank === "top" && p[0].jungle_start === "botside" && p[0].late_formation === "one_three_one" && p[1].late_formation === "grouped" && Math.max(punish.win_rate, trade.win_rate, split.win_rate) - Math.min(punish.win_rate, trade.win_rate, split.win_rate) < 0.016
+    && punish.tuning_suggestions[0].field === "objective_focus" && punish.tuning_suggestions[0].value === "dragon" && split.tuning_suggestions[0].field === "late_formation" && split.tuning_suggestions[0].value === "one_three_one");
+  check("every plan of the demo beats the default plan", plans.slice(0, 3).every((r) => r.delta_vs_baseline >= 0.015), plans.slice(0, 3).map((r) => signed(+(r.delta_vs_baseline * 100).toFixed(1))).join(", "));
+  check("evidence is in words", ctx.scenarios.scenarios.every((s) => s.evidence.every((e) => !/ev_|undefined|NaN|[{}]/.test(e))) && ctx.scenarios.scenarios[1].evidence.some((e) => e.startsWith("We have more crowd control")));
 
   // The AI panel shows them, marked as examples, and never an error.
   await ev(`(window.__argus.setAssistOpen(true), true)`);
@@ -122,6 +153,7 @@ try {
 
   // Korean, a repeated demo, and the next visit.
   await click("#lang");
+  check("Korean: the team lists, too", (await text("g-us")).includes("16경기") && !(await text("g-them")).includes("games"));
   check("Korean: introduction, footer and guide", /[가-힣]/.test(await text("intro-body")) && /승인을 받지 않았으며/.test(await ev(`document.querySelector(".foot").textContent`)));
   await click("#intro-open");
   check("“About” brings the introduction back", (await visible("intro-demo")) && /피어리스/.test(await text("intro-body")));

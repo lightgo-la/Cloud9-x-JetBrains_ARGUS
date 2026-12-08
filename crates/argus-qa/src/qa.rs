@@ -8,6 +8,7 @@ use argus_domain::*;
 use argus_sim::riot_export::to_riot_bundle;
 use argus_sim::{Rng, TeamStyle, sample_teams, simulate};
 use draft_core::eval::{OpponentTendency, TeamContext, report, weights_vs};
+use draft_core::draft::likely_roles;
 use draft_core::search::{SearchConfig, recommend};
 use draft_core::{ChampSet, ChampionDb, DraftState};
 use macro_core::heatmap::{CELLS, WINDOW_MS, objective_vision};
@@ -211,8 +212,8 @@ fn random_tendency(rng: &mut Rng) -> OpponentTendency {
     OpponentTendency { early_aggression: rng.f32(), split_131: rng.f32() * 0.8, split_14: rng.f32() * 0.5, gank_top: rng.f32() }
 }
 
-fn auto_draft(db: &ChampionDb, blue: &TeamContext, red: &TeamContext, cfg: SearchConfig, ms: &mut Vec<f64>) -> DraftState {
-    let mut st = DraftState::new([ChampSet::EMPTY; 2]);
+fn auto_draft(db: &ChampionDb, blue: &TeamContext, red: &TeamContext, first: Side, cfg: SearchConfig, ms: &mut Vec<f64>) -> DraftState {
+    let mut st = DraftState::new([ChampSet::EMPTY; 2]).starting(first);
     while !st.is_complete() {
         let t0 = std::time::Instant::now();
         let r = recommend(db, blue, red, &st, cfg).unwrap();
@@ -232,7 +233,10 @@ fn random_draft(db: &ChampionDb, rng: &mut Rng) -> DraftState {
         };
         loop {
             let c = pool[rng.below(pool.len())];
-            if st.apply_checked(db, c).is_ok() {
+            // Random, but five roles: anything else would be too easy to beat.
+            let mut next = st;
+            if next.apply_checked(db, c).is_ok() && likely_roles(db, next.picks(side)).1 {
+                st = next;
                 break;
             }
         }
@@ -248,14 +252,14 @@ pub fn draft_run(run: u64, seed: u64, db: &ChampionDb, b: &mut Book, stats: &mut
     let comfort = |rng: &mut Rng| (0..db.len()).map(|_| if rng.chance(0.06) { 1.0 } else { 0.0 }).collect::<Vec<f32>>();
     let us = TeamContext { weights: w_link, comfort: comfort(&mut rng), ..Default::default() };
     let them = TeamContext { weights: weights_vs(&our_t).0, comfort: comfort(&mut rng), ..Default::default() };
-    let cfg = SearchConfig { depth: 3, beam: 5, root_width: 6 };
-    let engine = auto_draft(db, &us, &them, cfg, &mut stats.recommend_ms);
+    let cfg = SearchConfig { depth: 4, beam: 6, root_width: 10 }; // what the app uses
+    let engine = auto_draft(db, &us, &them, if run.is_multiple_of(2) { Side::Blue } else { Side::Red }, cfg, &mut stats.recommend_ms);
     let random = random_draft(db, &mut rng);
     let id = format!("QA-{run:04}");
 
     for (label, st) in [("engine", &engine), ("random", &random)] {
         for side in Side::BOTH {
-            let ok = report(db, st.picks(side), &us, None).roles.is_some();
+            let ok = !report(db, st.picks(side), &us, None).warnings.iter().any(|w| w.code == "role_conflict");
             b.check(if label == "engine" { "draft: engine comps cover five roles" } else { "draft: random baseline comps cover five roles" }, ok, || format!("{id} {side:?}"));
         }
     }
@@ -284,7 +288,7 @@ pub fn draft_run(run: u64, seed: u64, db: &ChampionDb, b: &mut Book, stats: &mut
     if opp.split_131 > 0.5 || opp.early_aggression > 0.6 || opp.gank_top > 0.5 {
         let plain = TeamContext { weights: Default::default(), comfort: us.comfort.clone(), ..Default::default() };
         let mut scratch = Vec::new();
-        let unlinked = auto_draft(db, &plain, &them, cfg, &mut scratch);
+        let unlinked = auto_draft(db, &plain, &them, engine.first, cfg, &mut scratch);
         let counter = |st: &DraftState| report(db, st.picks(Side::Blue), &us, Some(&opp)).warnings.iter().filter(|w| w.code.starts_with("vs_")).count() as u64;
         let (cl, cu) = (counter(&engine), counter(&unlinked));
         stats.counter_cases += 1;

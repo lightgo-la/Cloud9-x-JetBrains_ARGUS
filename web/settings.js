@@ -1,10 +1,9 @@
 // Settings (⚙, top right): choose the AI service (Claude, OpenAI, Gemini) and connect it.
 // A key goes once to the local ARGUS server (127.0.0.1) and is never sent back or kept in the browser.
 import { t } from "./i18n.js";
-import { escapeHtml as esc } from "./md.js";
+import { $, esc } from "./dom.js";
 import { fmtUsd } from "./assist.js";
 
-const $ = (id) => document.getElementById(id);
 let view = null; // GET /api/settings, or null when no ARGUS server is answering
 let loaded = false;
 let busy = false;

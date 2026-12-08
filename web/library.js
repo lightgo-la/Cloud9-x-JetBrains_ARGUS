@@ -1,9 +1,8 @@
 // The local library of professional matches (`argus import`), served by the ARGUS server on this computer. Without
 // it — no import, or a plain static host — nothing of this is shown.
 import { t } from "./i18n.js";
-import { escapeHtml as esc } from "./md.js";
+import { $, esc } from "./dom.js";
 
-const $ = (id) => document.getElementById(id);
 const PARALLEL = 6;
 let index = null;
 let onLoad = async () => {};
@@ -69,11 +68,10 @@ async function load() {
       }
     }));
     await onLoad(out, { us: s.us, them: s.them });
-    busy = false;
-    renderCount();
   } finally {
     busy = false;
     $("lib-load").disabled = false;
+    renderCount(); // also after a failure: "loading 3 of 4" would stay for ever
   }
 }
 

@@ -121,15 +121,26 @@ const textOf = (content) => (typeof content === "string" ? content : content.fil
 const parts = (content) => (typeof content === "string" ? [content] : content.filter((b) => b.type === "text").map((b) => b.text));
 const replayed = (content, provider) => (Array.isArray(content) ? content.find((b) => b.type === "replay" && b.provider === provider && Array.isArray(b.items)) : null);
 
-/** Claude accepts its own blocks only: what another provider left for itself is taken out. */
+const CUT_OFF = "(The answer was cut off before any text.)";
+
+/**
+ * Earlier turns as Claude takes them: without what another provider left for itself, without empty texts, and, where a fallback model
+ * took over in mid-answer, without the reasoning of the one before. The marker of the change stays in its place.
+ * https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback#continuing-the-conversation
+ */
 export function forClaude(messages) {
-  return messages.map((m) => (m.role === "assistant" && Array.isArray(m.content) && m.content.some((b) => b.type === "replay") ? { ...m, content: m.content.filter((b) => b.type !== "replay") } : m));
+  return messages.map((m) => {
+    if (m.role !== "assistant" || !Array.isArray(m.content)) return m;
+    const change = m.content.map((b) => b.type).lastIndexOf("fallback");
+    const keep = m.content.filter((b, i) => b.type !== "replay" && !(b.type === "text" && !b.text) && !(i < change && (b.type === "thinking" || b.type === "redacted_thinking")));
+    return keep.length === m.content.length ? m : { ...m, content: keep.some((b) => b.type === "text") ? keep : [...keep, { type: "text", text: CUT_OFF }] };
+  });
 }
 
 export function openaiInput(messages) {
   return messages.flatMap((m) => {
     if (m.role === "user") return [{ role: "user", content: parts(m.content).map((text) => ({ type: "input_text", text })) }];
-    return replayed(m.content, "openai")?.items ?? [{ role: "assistant", content: textOf(m.content) }];
+    return replayed(m.content, "openai")?.items ?? [{ role: "assistant", content: textOf(m.content) || CUT_OFF }];
   });
 }
 
@@ -137,7 +148,7 @@ export function geminiInput(messages) {
   const text = (t) => ({ type: "text", text: t });
   return messages.flatMap((m) => {
     if (m.role === "user") return [{ type: "user_input", content: parts(m.content).map(text) }];
-    return replayed(m.content, "gemini")?.items ?? [{ type: "model_output", content: [text(textOf(m.content))] }];
+    return replayed(m.content, "gemini")?.items ?? [{ type: "model_output", content: [text(textOf(m.content) || CUT_OFF)] }];
   });
 }
 

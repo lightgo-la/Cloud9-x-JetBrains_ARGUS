@@ -6,7 +6,7 @@
 
 use crate::champions::ChampionDb;
 use crate::champset::ChampId;
-use crate::draft::{Action, DraftState, assign_roles};
+use crate::draft::{Action, DraftState, assign_roles, likely_roles};
 use crate::eval::{TeamContext, score};
 use argus_domain::Side;
 use serde::{Deserialize, Serialize};
@@ -113,16 +113,18 @@ impl<'a> Searcher<'a> {
         buf[..current.len()].copy_from_slice(current);
         let n = current.len() + 1;
         let mut masks = [0u8; 5];
+        // A surprise among the picks so far keeps the role it seems to have; the next ones shall fit around it.
+        let (seem, known) = likely_roles(self.db, current);
         for (i, &c) in current.iter().enumerate() {
-            masks[i] = self.db.role_mask(c);
+            masks[i] = self.db.role_mask(c) | if known { 0 } else { 1 << seem[i] };
         }
         let fits = |c: ChampId, masks: &mut [u8; 5]| {
             masks[n - 1] = self.db.role_mask(c);
             assign_roles(&masks[..n]).is_some()
         };
         // Roles are checked directly (a score threshold stopped working once warning steps could
-        // offset the role penalty — QC caught illegal candidates). As in `apply_checked`, when no
-        // available champion fits, every champion is allowed rather than deadlocking.
+        // offset the role penalty — QC caught candidates without a role). When no available champion fits, every one is
+        // allowed rather than none.
         let any_fit = pool.iter().any(|c| fits(c, &mut masks));
         let mut best: Vec<(ChampId, f32)> = Vec::with_capacity(k + 1);
         for c in pool.iter() {

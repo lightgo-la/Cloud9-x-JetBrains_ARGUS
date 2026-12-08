@@ -2,9 +2,8 @@
 // as one self-contained page (inline styles and images, no scripts). The same page is shown in the
 // dialog, printed (or saved as PDF by the browser) and downloaded.
 import { t, getLang } from "./i18n.js";
-import { escapeHtml as esc } from "./md.js";
+import { $, esc } from "./dom.js";
 
-const $ = (id) => document.getElementById(id);
 let build = () => ({ html: "", name: "argus-report" });
 let current = null;
 

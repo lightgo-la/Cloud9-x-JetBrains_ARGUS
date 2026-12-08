@@ -19,6 +19,7 @@
   <!-- Everything the first screen needs, asked for at once instead of one after the other. -->
   <link rel="modulepreload" href="app.js">
   <link rel="modulepreload" href="core.js">
+  <link rel="modulepreload" href="dom.js">
   <link rel="modulepreload" href="data.js">
   <link rel="modulepreload" href="scout.js">
   <link rel="modulepreload" href="draft.js">
@@ -26,8 +27,10 @@
   <link rel="modulepreload" href="i18n.js">
   <link rel="modulepreload" href="map.js">
   <link rel="modulepreload" href="scenarios.js">
+  <link rel="modulepreload" href="simulation.js">
   <link rel="modulepreload" href="assist.js">
   <link rel="modulepreload" href="intro.js">
+  <link rel="modulepreload" href="examples.js">
   <link rel="modulepreload" href="settings.js">
   <link rel="modulepreload" href="library.js">
   <link rel="modulepreload" href="store.js">
@@ -45,7 +48,7 @@
   <!-- ============================ HEADER: brand · workflow steps · tools ============================ -->
   <header class="top">
     <h1 class="brand" title="Macro scouting × Fearless draft — one Rust core, one Wasm binary"><b>ARGUS</b></h1>
-    <nav class="tabs steps" role="tablist" aria-label="Workflow">
+    <nav class="tabs steps" role="tablist" data-i18n-label="al_steps">
       <button role="tab" id="step-macro" aria-controls="tab-macro" data-tab="macro" class="on"><i>1</i><span data-i18n="tab_macro"></span></button>
       <button role="tab" id="step-draft" aria-controls="tab-draft" data-tab="draft"><i>2</i><span data-i18n="tab_draft"></span></button>
       <button role="tab" id="step-scenarios" aria-controls="tab-scenarios" data-tab="scenarios"><i>3</i><span data-i18n="tab_scenarios"></span></button>
@@ -85,9 +88,9 @@
   </header>
 
   <!-- ============================ MATCHUP BAR: shared by every step ============================ -->
-  <section class="matchup" aria-label="Matchup">
+  <section class="matchup" data-i18n-label="al_matchup">
     <label class="mu-team us"><span data-i18n="us"></span><select id="g-us"></select></label>
-    <button id="g-swap" class="ghost icon" title="Swap" aria-label="Swap teams">⇄</button>
+    <button id="g-swap" class="ghost icon" data-i18n-label="al_swap">⇄</button>
     <label class="mu-team them"><span data-i18n="them"></span><select id="g-them"></select></label>
     <p id="tab-hint" class="hint"></p>
     <button id="next-step" class="primary"></button>
@@ -144,7 +147,7 @@
         <div id="m-implications"></div>
       </aside>
       <div class="panel map-panel">
-        <canvas id="map" width="640" height="640" aria-label="Summoner's Rift schematic"></canvas>
+        <canvas id="map" width="640" height="640" role="img" data-i18n-label="al_map"></canvas>
         <div id="map-legend" class="legend"></div>
         <div id="tooltip" class="tooltip" hidden></div>
       </div>
@@ -173,6 +176,8 @@
         <select id="d-bo"><option>1</option><option selected>3</option><option>5</option></select></label>
       <label><span data-i18n="our_side"></span>
         <select id="d-side"><option value="blue" data-i18n="blue"></option><option value="red" data-i18n="red"></option></select></label>
+      <label><span data-i18n="first_pick"></span>
+        <select id="d-first"><option value="us" data-i18n="us"></option><option value="them" data-i18n="them"></option></select></label>
       <button id="d-new" data-i18n="new_series"></button>
       <button id="d-restore" class="ghost" data-i18n="restore_draft" hidden></button>
       <span class="sep"></span>
@@ -182,7 +187,7 @@
 
     <section class="draft-grid">
       <div class="panel track-panel">
-        <div id="d-turn" class="turn"></div>
+        <div id="d-turn" class="turn" role="status"></div>
         <div class="track">
           <div id="d-blue" class="team-col blue"></div>
           <div id="d-red" class="team-col red"></div>
@@ -194,6 +199,8 @@
           <span class="spacer"></span>
           <label><span data-i18n="next_side"></span>
             <select id="d-next-side"><option value="blue" data-i18n="blue"></option><option value="red" data-i18n="red"></option></select></label>
+          <label><span data-i18n="first_pick"></span>
+            <select id="d-next-first"><option value="us" data-i18n="us"></option><option value="them" data-i18n="them"></option></select></label>
           <button id="d-next" data-i18n="next_game"></button>
         </div>
         <div id="d-history"></div>
@@ -304,7 +311,8 @@
     <p data-i18n="foot_riot"></p>
   </footer>
 
-  <aside id="assist" aria-label="AI Assist">
+  <aside id="assist" data-i18n-label="as_title">
+    <div id="assist-live" class="sr-only" role="status"></div>
     <div class="as-head">
       <div><h3 id="assist-title"></h3><div id="assist-status" class="assist-status"></div></div>
       <button id="assist-close" class="ghost" data-i18n="close"></button>

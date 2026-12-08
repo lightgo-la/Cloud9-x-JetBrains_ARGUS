@@ -6,28 +6,27 @@
 // GEMINI_API_KEY; for Claude also ANTHROPIC_AUTH_TOKEN or an `ant auth login` profile) or are entered in the app's
 // Settings dialog; they never go back to the browser, and each goes to its own provider only.
 // A key entered in Settings lives in this process only, unless "remember" is ticked: then it is saved
-// to server/.argus-local.json (git-ignored) on this computer. The server only listens on 127.0.0.1 and
+// to the settings folder of this user (config.mjs), outside the project. The server only listens on 127.0.0.1 and
 // only answers same-origin JSON requests, so other websites cannot spend the key.
 import http from "node:http";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
-import { readFile, stat, writeFile, rm } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import Anthropic, { CredentialsError } from "@anthropic-ai/sdk";
+import Anthropic, { AnthropicError, CredentialsError } from "@anthropic-ai/sdk";
 import { SYSTEM, userTurn, withContextBreakpoint } from "./assist-prompt.mjs";
 import { SCENARIO_SCHEMA, scenarioRequest, validateScenarios } from "./scenario-prompt.mjs";
-import { costUsd, ScenarioStream, UsageMeter } from "./pricing.mjs";
-import { findModel, forClaude, knownModel, knownProvider, MODELS, modelsOf, openStream, ProviderError, PROVIDERS } from "./providers.mjs";
+import { brokenEnvKey, claudeProfile, envKey, forget, load, save } from "./config.mjs";
+import { billed, costUsd, ScenarioStream, UsageMeter } from "./pricing.mjs";
+import { findModel, forClaude, knownModel, knownProvider, MODELS, modelsOf, openStream, ProviderError, PROVIDERS, roughTokens } from "./providers.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB = path.resolve(process.env.ARGUS_WEB_ROOT ?? path.join(HERE, "..", "web"));
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PORT ?? 8765);
 const DEFAULT_MODEL = knownModel(process.env.ARGUS_MODEL) ? process.env.ARGUS_MODEL : "claude-opus-5-5";
-const LOCAL_FILE = path.resolve(process.env.ARGUS_LOCAL_CONFIG ?? path.join(HERE, ".argus-local.json"));
 // Written by `argus import` from licensed data: served to this computer only, never part of web/.
 const LIBRARY = path.resolve(process.env.ARGUS_LIBRARY ?? path.join(os.homedir(), ".argus-lol", "library"));
 const MAX_BODY = 2 * 1024 * 1024; // a conversation replays every context it was asked about
@@ -54,32 +53,25 @@ const MIME = {
 
 const settings = { keys: { anthropic: null, openai: null, gemini: null }, model: DEFAULT_MODEL, remembered: false, budgetUsd: null };
 // Estimated spend since this server started (all AI calls), checked against the optional budget.
-const spend = { usd: 0, requests: 0 };
+// `reserved`: what the answers being written right now will roughly cost, so that several at once cannot pass the budget together.
+const spend = { usd: 0, requests: 0, reserved: 0 };
+const EXPECTED_OUTPUT = 4000; // tokens of a typical answer with its reasoning
 
-function record(usage, model) {
-  const c = costUsd(usage, model);
-  spend.usd = Math.round((spend.usd + c) * 1e5) / 1e5;
+function record(cost) {
+  spend.usd = Math.round((spend.usd + cost) * 1e5) / 1e5;
   spend.requests++;
-  return c;
+  return cost;
 }
-/** A stream that was stopped or broke off is billed for what it produced: count it, or Stop would bypass the budget. */
-function recordUnfinished(meter) {
-  if (!meter.settled && meter.started) record(meter.partial(), meter.model);
-}
-const overBudget = () => settings.budgetUsd != null && spend.usd >= settings.budgetUsd;
+const overBudget = () => settings.budgetUsd != null && spend.usd + spend.reserved >= settings.budgetUsd;
 const budgetError = () => ({ error: `session AI budget of $${settings.budgetUsd} reached ($${spend.usd.toFixed(2)} spent) — raise it or reset the counter in Settings`, kind: "budget" });
 
 function loadLocal() {
-  if (!existsSync(LOCAL_FILE)) return;
-  try {
-    const j = JSON.parse(readFileSync(LOCAL_FILE, "utf8"));
-    for (const [id, p] of Object.entries(PROVIDERS)) if (validKey(j[p.localKey])) settings.keys[id] = j[p.localKey];
-    if (knownModel(j.model)) settings.model = j.model;
-    if (validBudget(j.budget_usd)) settings.budgetUsd = j.budget_usd;
-    settings.remembered = true;
-  } catch (e) {
-    console.warn(`ignoring unreadable ${path.basename(LOCAL_FILE)}: ${e instanceof Error ? e.message : e}`);
-  }
+  const j = load();
+  if (!j) return;
+  for (const [id, p] of Object.entries(PROVIDERS)) if (validKey(j[p.localKey])) settings.keys[id] = j[p.localKey];
+  if (knownModel(j.model)) settings.model = j.model;
+  if (validBudget(j.budget_usd)) settings.budgetUsd = j.budget_usd;
+  settings.remembered = true;
 }
 
 /** Printable ASCII, no spaces, a sane length. The API decides whether it is actually valid. */
@@ -95,18 +87,26 @@ const provider = () => MODELS[settings.model].provider;
 
 function credentialSource(id = provider()) {
   if (settings.keys[id]) return "settings";
-  const env = PROVIDERS[id].env.find((name) => process.env[name]);
-  if (env) return env;
-  if (id === "anthropic" && existsSync(path.join(os.homedir(), ".config", "anthropic"))) return "ant profile";
-  return null;
+  if (brokenEnvKey(id)) return null;
+  return envKey(id)?.name ?? (id === "anthropic" && claudeProfile() ? "ant profile" : null);
 }
 
 /** The key for OpenAI or Gemini; the Claude SDK finds its own. */
-const keyOf = (id) => settings.keys[id] ?? process.env[PROVIDERS[id].env.find((name) => process.env[name]) ?? ""] ?? null;
+const keyOf = (id) => settings.keys[id] ?? envKey(id)?.value ?? null;
+
+/** No message to the browser or the console may carry a key, whoever wrote it. */
+function redact(text) {
+  let out = String(text);
+  const env = Object.values(PROVIDERS).flatMap((p) => p.env.map((n) => process.env[n]));
+  for (const k of [...Object.values(settings.keys), ...env]) if (k && k.trim().length >= 8) for (const part of k.split(/\s+/)) if (part.length >= 8) out = out.replaceAll(part, "[key]");
+  return out;
+}
+const messageOf = (e) => redact(e instanceof Error ? e.message : e);
 
 /** Why the chosen provider cannot be asked, or null. */
 function unavailable() {
   const id = provider();
+  if (!settings.keys[id] && brokenEnvKey(id)) return `${brokenEnvKey(id)} is set but is no API key: it contains spaces, line breaks or other characters that cannot be sent`;
   if (id === "anthropic" && !client) return `AI client unavailable: ${clientError}`;
   // Nothing to authenticate with: answer clearly instead of failing mid-stream.
   if (credentialSource(id) || (id === "anthropic" && process.env.ANTHROPIC_BASE_URL)) return null;
@@ -122,7 +122,7 @@ function buildClient() {
     clientError = null;
   } catch (e) {
     client = null;
-    clientError = e instanceof Error ? e.message : String(e);
+    clientError = messageOf(e);
   }
 }
 loadLocal();
@@ -230,87 +230,108 @@ function errorKind(e) {
   if (e instanceof Anthropic.RateLimitError) return "rate_limit";
   if (e instanceof Anthropic.BadRequestError) return "bad_request";
   if (e instanceof Anthropic.APIConnectionError) return "network";
-  if (e instanceof Anthropic.APIError) return e.status && e.status >= 500 ? "server" : "api";
+  if (e instanceof Anthropic.APIError) {
+    // An error in the middle of an answer comes without a status, but with its type.
+    const type = e.type ?? e.error?.error?.type;
+    if (e.status >= 500 || type === "overloaded_error" || type === "api_error" || type === "timeout_error") return "server";
+    return type === "rate_limit_error" ? "rate_limit" : "api";
+  }
+  // The connection broke off, or half an event arrived.
+  if (e instanceof AnthropicError || e instanceof SyntaxError || (e instanceof TypeError && /terminated|fetch failed/.test(e.message))) return "network";
   return "internal";
 }
 
-// ------------------------------------------------------------------ assist
+// ------------------------------------------------------------------ answers
 
-async function assist(req, res) {
-  // Early rejections drain the unread body so the connection closes cleanly.
-  if (!sameOrigin(req)) return req.resume(), sendJson(res, 403, { error: "cross-origin requests are not allowed" });
-  if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return req.resume(), sendJson(res, 415, { error: "content-type must be application/json" });
-  let body;
+/** The JSON body of a request, or undefined after the refusal was sent. */
+async function readJson(req, res) {
+  if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return req.resume(), sendJson(res, 415, { error: "content-type must be application/json" }), undefined;
   try {
-    body = JSON.parse(await readBody(req));
+    return JSON.parse(await readBody(req));
   } catch (e) {
-    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON", ...(e.kind ? { kind: e.kind } : {}) });
+    sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON", ...(e.kind ? { kind: e.kind } : {}) });
+    return undefined;
   }
-  const v = validateAssist(body);
-  if (v.error) return sendJson(res, 400, v);
+}
+
+/**
+ * Runs one generation: follows the stream, counts its cost (also if it is stopped or breaks off: it is billed up to there), and stops
+ * it when the browser goes away. Returns `{ final, usage }`; `onEvent` sees every event.
+ */
+async function generation(res, request, onEvent = () => {}) {
+  const model = settings.model;
+  const meter = new UsageMeter(model);
+  const expected = costUsd({ input_tokens: roughTokens(JSON.stringify([request.system, request.messages])), output_tokens: EXPECTED_OUTPUT }, model);
+  spend.reserved += expected;
+  let stream = null;
+  let settled = false;
+  const stop = () => stream?.abort();
+  res.on("close", stop);
+  try {
+    stream = generate(request);
+    for await (const event of stream) {
+      meter.add(event);
+      onEvent(event);
+    }
+    const final = await stream.finalMessage();
+    const { cost, ...usage } = billed(final.usage, final.model);
+    record(cost);
+    settled = true;
+    return { final, usage: { ...usage, cost_usd: cost, session_usd: spend.usd } };
+  } finally {
+    res.off("close", stop);
+    spend.reserved = Math.max(0, spend.reserved - expected);
+    if (!settled && meter.started) record(costUsd(meter.partial(), meter.model));
+  }
+}
+
+/** Answers a checked request with server-sent events: what every generation shows, then what `work(send)` adds. */
+async function answer(res, label, work) {
   const why = unavailable();
   if (why) return sendJson(res, 503, { error: why, kind: "auth" });
   if (overBudget()) return sendJson(res, 402, budgetError());
-
   res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
   const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  let stream = null;
-  let finished = false;
-  res.on("close", () => {
-    if (!finished) stream?.abort(); // browser pressed Stop or left: stop generating (and billing)
-  });
-  const meter = new UsageMeter(settings.model);
-  const userContent = userTurn(v);
-
+  let announced = false;
+  const show = (event) => {
+    if (event.type === "content_block_start" && event.content_block.type === "thinking" && !announced) {
+      announced = true;
+      send("status", { phase: "thinking" });
+    } else if (event.type === "content_block_start" && event.content_block.type === "fallback") {
+      send("notice", { kind: "fallback", from: event.content_block.from?.model ?? null, to: event.content_block.to?.model ?? null });
+    } else if (event.type === "content_block_delta" && event.delta.type === "thinking_delta" && event.delta.thinking) {
+      send("thinking", { text: event.delta.thinking });
+    }
+  };
   try {
-    stream = generate({ effort: v.effort, system: SYSTEM, messages: [...v.history, { role: "user", content: withContextBreakpoint(userContent) }], cacheTail: true });
-    let thinkingAnnounced = false;
-    for await (const event of stream) {
-      meter.add(event);
-      if (event.type === "content_block_start") {
-        const b = event.content_block;
-        if (b.type === "thinking" && !thinkingAnnounced) {
-          thinkingAnnounced = true;
-          send("status", { phase: "thinking" });
-        } else if (b.type === "fallback") {
-          send("notice", { kind: "fallback", from: b.from?.model ?? null, to: b.to?.model ?? null });
-        }
-      } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        send("delta", { text: event.delta.text });
-      } else if (event.type === "content_block_delta" && event.delta.type === "thinking_delta" && event.delta.thinking) {
-        send("thinking", { text: event.delta.thinking });
-      }
-    }
-    const final = await stream.finalMessage();
-    const usage = {
-      input_tokens: final.usage?.input_tokens ?? 0,
-      output_tokens: final.usage?.output_tokens ?? 0,
-      cache_read_input_tokens: final.usage?.cache_read_input_tokens ?? 0,
-      cache_creation_input_tokens: final.usage?.cache_creation_input_tokens ?? 0,
-    };
-    usage.cost_usd = record(usage, final.model);
-    meter.settled = true;
-    usage.session_usd = spend.usd;
-    if (final.stop_reason === "refusal") {
-      // The whole fallback chain declined: the partial answer must not enter the history.
-      send("refusal", { category: final.stop_details?.category ?? null, model: final.model, usage });
-    } else {
-      // Both sides of the turn are returned raw (context, thinking blocks, fallback markers) so the
-      // browser can replay them unchanged.
-      send("done", { stop_reason: final.stop_reason, model: final.model, usage, user_content: userContent, content: final.content });
-    }
+    await work(send, show);
   } catch (e) {
     if (!isAbort(e)) {
       const kind = errorKind(e);
-      if (kind === "internal") console.error("assist failed:", e);
-      else console.warn(`assist ${kind}: ${e instanceof Error ? e.message : e}`);
-      send("error", { kind, status: e?.status ?? null, message: e instanceof Error ? e.message : String(e) });
+      console[kind === "internal" ? "error" : "warn"](`${label} ${kind}: ${kind === "internal" ? redact(e?.stack ?? e) : messageOf(e)}`);
+      send("error", { kind, status: e?.status ?? null, message: messageOf(e) });
     }
   } finally {
-    finished = true;
-    recordUnfinished(meter);
     res.end();
   }
+}
+
+async function assist(req, res) {
+  const body = await readJson(req, res);
+  if (body === undefined) return;
+  const v = validateAssist(body);
+  if (v.error) return sendJson(res, 400, v);
+  const userContent = userTurn(v);
+  await answer(res, "assist", async (send, show) => {
+    const { final, usage } = await generation(res, { effort: v.effort, system: SYSTEM, messages: [...v.history, { role: "user", content: withContextBreakpoint(userContent) }], cacheTail: true }, (event) => {
+      show(event);
+      if (event.type === "content_block_delta" && event.delta.type === "text_delta") send("delta", { text: event.delta.text });
+    });
+    // The whole fallback chain declined: the partial answer must not enter the history.
+    if (final.stop_reason === "refusal") send("refusal", { category: final.stop_details?.category ?? null, model: final.model, usage });
+    // Both sides of the turn are returned raw (context, thinking blocks, fallback markers) so the browser can send them again.
+    else send("done", { stop_reason: final.stop_reason, model: final.model, usage, user_content: userContent, content: final.content });
+  });
 }
 
 // ------------------------------------------------------------------ scenarios (structured output)
@@ -328,107 +349,56 @@ export function validateScenarioBody(body) {
   return { lang, effort, count, intent: intent.trim(), context };
 }
 
-async function scenarios(req, res) {
-  if (!sameOrigin(req)) return req.resume(), sendJson(res, 403, { error: "cross-origin requests are not allowed" });
-  if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return req.resume(), sendJson(res, 415, { error: "content-type must be application/json" });
-  let body;
+/** The scenario list of an answer: `{ list }` or `{ error }`. */
+function readScenarios(text) {
   try {
-    body = JSON.parse(await readBody(req));
-  } catch (e) {
-    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON", ...(e.kind ? { kind: e.kind } : {}) });
+    const checked = validateScenarios(JSON.parse(text));
+    return checked.error ? checked : { list: checked.scenarios };
+  } catch {
+    return { error: "the model output was not valid JSON" };
   }
+}
+
+async function scenarios(req, res) {
+  const body = await readJson(req, res);
+  if (body === undefined) return;
   const v = validateScenarioBody(body);
   if (v.error) return sendJson(res, 400, { error: v.error });
-  const why = unavailable();
-  if (why) return sendJson(res, 503, { error: why, kind: "auth" });
-  if (overBudget()) return sendJson(res, 402, budgetError());
-
-  res.writeHead(200, { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store", connection: "keep-alive" });
-  const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  let stream = null;
-  let finished = false;
-  res.on("close", () => {
-    if (!finished) stream?.abort();
-  });
-  const meter = new UsageMeter(settings.model);
-  try {
-    const { system, messages } = scenarioRequest(v);
-    stream = generate({ effort: v.effort, system, messages, schema: SCENARIO_SCHEMA });
+  await answer(res, "scenarios", async (send, show) => {
     let chars = 0;
     let lastSent = 0;
     let index = 0;
-    const partial = new ScenarioStream(); // each scenario is sent as soon as its JSON object closes
-    for await (const event of stream) {
-      meter.add(event);
-      if (event.type === "content_block_start" && event.content_block.type === "thinking") send("status", { phase: "thinking" });
-      else if (event.type === "content_block_start" && event.content_block.type === "fallback") {
-        // Output restarts on the fallback model: drop what was streamed so far.
-        partial.reset();
-        index = 0;
+    // Each scenario is sent as soon as its JSON object closes. A fallback model in mid-answer writes on where the first one stopped.
+    const partial = new ScenarioStream();
+    const { final, usage } = await generation(res, { effort: v.effort, ...scenarioRequest(v), schema: SCENARIO_SCHEMA }, (event) => {
+      show(event);
+      if (event.type !== "content_block_delta" || event.delta.type !== "text_delta") return;
+      chars += event.delta.text.length;
+      if (chars - lastSent >= 400) {
+        lastSent = chars;
+        send("progress", { chars });
+      }
+      for (const raw of partial.push(event.delta.text)) {
+        const one = readScenarios(`{"scenarios":[${raw}]}`);
+        if (one.list) send("scenario", { index: index++, scenario: one.list[0] }); // otherwise the final check reports it
+      }
+    });
+    if (final.stop_reason === "refusal") return send("refusal", { category: final.stop_details?.category ?? null, model: final.model, usage });
+    if (final.stop_reason === "max_tokens") return send("error", { kind: "truncated", message: "the answer hit the output limit before the JSON was complete" });
+    const text = (blocks) => blocks.filter((b) => b.type === "text").map((b) => b.text).join("");
+    let out = readScenarios(text(final.content));
+    const lastFallback = final.content.map((b) => b.type).lastIndexOf("fallback");
+    if (out.error && lastFallback > 0) {
+      // Should the second model have started over after all, its own text is the answer, and what was shown before is not.
+      const own = readScenarios(text(final.content.slice(lastFallback + 1)));
+      if (own.list) {
+        out = own;
         send("reset", {});
-        send("notice", { kind: "fallback", from: event.content_block.from?.model ?? null, to: event.content_block.to?.model ?? null });
-      } else if (event.type === "content_block_delta" && event.delta.type === "thinking_delta" && event.delta.thinking) {
-        send("thinking", { text: event.delta.thinking });
-      } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
-        chars += event.delta.text.length;
-        if (chars - lastSent >= 400) {
-          lastSent = chars;
-          send("progress", { chars });
-        }
-        for (const raw of partial.push(event.delta.text)) {
-          let one;
-          try {
-            one = validateScenarios({ scenarios: [JSON.parse(raw)] });
-          } catch {
-            continue; // the final check reports invalid output
-          }
-          if (one.scenarios) send("scenario", { index: index++, scenario: one.scenarios[0] });
-        }
       }
     }
-    const final = await stream.finalMessage();
-    const usage = {
-      input_tokens: final.usage?.input_tokens ?? 0,
-      output_tokens: final.usage?.output_tokens ?? 0,
-      cache_read_input_tokens: final.usage?.cache_read_input_tokens ?? 0,
-      cache_creation_input_tokens: final.usage?.cache_creation_input_tokens ?? 0,
-    };
-    usage.cost_usd = record(usage, final.model);
-    meter.settled = true;
-    usage.session_usd = spend.usd;
-    if (final.stop_reason === "refusal") {
-      send("refusal", { category: final.stop_details?.category ?? null, model: final.model, usage });
-      return;
-    }
-    if (final.stop_reason === "max_tokens") {
-      send("error", { kind: "truncated", message: "the answer hit the output limit before the JSON was complete" });
-      return;
-    }
-    // After a mid-output fallback only the text after the last fallback block is the answer.
-    const lastFallback = final.content.map((b) => b.type).lastIndexOf("fallback");
-    const text = final.content.slice(lastFallback + 1).filter((b) => b.type === "text").map((b) => b.text).join("");
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      send("error", { kind: "invalid_output", message: "the model output was not valid JSON" });
-      return;
-    }
-    const checked = validateScenarios(parsed);
-    if (checked.error) send("error", { kind: "invalid_output", message: checked.error });
-    else send("done", { scenarios: checked.scenarios, model: final.model, usage });
-  } catch (e) {
-    if (!isAbort(e)) {
-      const kind = errorKind(e);
-      if (kind === "internal") console.error("scenarios failed:", e);
-      else console.warn(`scenarios ${kind}: ${e instanceof Error ? e.message : e}`);
-      send("error", { kind, status: e?.status ?? null, message: e instanceof Error ? e.message : String(e) });
-    }
-  } finally {
-    finished = true;
-    recordUnfinished(meter);
-    res.end();
-  }
+    if (out.error) send("error", { kind: "invalid_output", message: out.error });
+    else send("done", { scenarios: out.list, model: final.model, usage });
+  });
 }
 
 // ------------------------------------------------------------------ settings endpoints
@@ -488,23 +458,15 @@ export function validateSettings(body) {
   return out;
 }
 
-async function persist() {
-  if (settings.remembered) {
-    await writeFile(LOCAL_FILE, JSON.stringify({ api_key: settings.keys.anthropic, ...(settings.keys.openai ? { openai_api_key: settings.keys.openai } : {}), ...(settings.keys.gemini ? { gemini_api_key: settings.keys.gemini } : {}), model: settings.model, budget_usd: settings.budgetUsd }, null, 2), { mode: 0o600 });
-  } else {
-    await rm(LOCAL_FILE, { force: true });
-  }
+function persist() {
+  if (!settings.remembered) return forget();
+  const keys = Object.fromEntries(Object.entries(PROVIDERS).filter(([id]) => id === "anthropic" || settings.keys[id]).map(([id, p]) => [p.localKey, settings.keys[id]]));
+  save({ ...keys, model: settings.model, budget_usd: settings.budgetUsd });
 }
 
 async function updateSettings(req, res) {
-  if (!sameOrigin(req)) return req.resume(), sendJson(res, 403, { error: "cross-origin requests are not allowed" });
-  if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return req.resume(), sendJson(res, 415, { error: "content-type must be application/json" });
-  let body;
-  try {
-    body = JSON.parse(await readBody(req));
-  } catch (e) {
-    return sendJson(res, e.status ?? 400, { error: e.status ? e.message : "invalid JSON", ...(e.kind ? { kind: e.kind } : {}) });
-  }
+  const body = await readJson(req, res);
+  if (body === undefined) return;
   const v = validateSettings(body);
   if (v.error) return sendJson(res, 400, { error: v.error });
   if ("model" in v) settings.model = v.model;
@@ -515,9 +477,9 @@ async function updateSettings(req, res) {
   if (v.resetSpend) Object.assign(spend, { usd: 0, requests: 0 });
   if ("apiKey" in v) buildClient();
   try {
-    await persist();
+    persist();
   } catch (e) {
-    console.warn(`could not save settings: ${e instanceof Error ? e.message : e}`);
+    console.warn(`could not save settings: ${e?.code ?? messageOf(e)}`);
     return sendJson(res, 500, { error: "settings applied but could not be saved to disk", settings: settingsView() });
   }
   console.log(`settings: model ${settings.model}; credentials ${credentialSource() ?? "none"}${settings.remembered ? " (remembered)" : ""}`);
@@ -533,7 +495,6 @@ const PROBE_SCHEMA = { type: "object", additionalProperties: false, required: ["
  * available fails here instead of in the middle of scenario generation. Costs well under a cent.
  */
 async function testSettings(req, res) {
-  if (!sameOrigin(req)) return req.resume(), sendJson(res, 403, { error: "cross-origin requests are not allowed" });
   let deep = false;
   try {
     const raw = await readBody(req);
@@ -550,16 +511,8 @@ async function testSettings(req, res) {
     if (!deep) return sendJson(res, 200, out);
     if (overBudget()) return sendJson(res, 200, { ok: false, ...budgetError(), message: budgetError().error });
     const t0 = Date.now();
-    const messages = [{ role: "user", content: "Connection test: answer with ok = true." }];
-    let r;
-    if (claude) r = await client.messages.create({ model: settings.model, max_tokens: 2048, thinking: { type: "adaptive" }, output_config: { effort: "low", format: { type: "json_schema", schema: PROBE_SCHEMA } }, messages });
-    else {
-      const s = generate({ effort: "low", system: "Answer connection tests.", messages, schema: PROBE_SCHEMA });
-      for await (const _ of s); // the same path as a real answer
-      r = await s.finalMessage();
-    }
-    const usage = r.usage ?? {};
-    const cost = record(usage, r.model);
+    // The same way as a real answer, so that what fails there fails here.
+    const { final: r, usage } = await generation(res, { effort: "low", system: "Answer connection tests.", messages: [{ role: "user", content: "Connection test: answer with ok = true." }], schema: PROBE_SCHEMA });
     const text = r.content.filter((b) => b.type === "text").map((b) => b.text).join("");
     let parsed = null;
     try {
@@ -568,10 +521,10 @@ async function testSettings(req, res) {
       parsed = null;
     }
     const structured = parsed?.ok === true;
-    return sendJson(res, 200, { ...out, ok: structured, deep: true, structured, stop_reason: r.stop_reason, ms: Date.now() - t0, cost_usd: cost, ...(structured ? {} : { kind: "structured", message: `unexpected output (${r.stop_reason}): ${text.slice(0, 120)}` }) });
+    return sendJson(res, 200, { ...out, ok: structured, deep: true, structured, stop_reason: r.stop_reason, ms: Date.now() - t0, cost_usd: usage.cost_usd, ...(structured ? {} : { kind: "structured", message: `unexpected output (${r.stop_reason}): ${text.slice(0, 120)}` }) });
   } catch (e) {
     const kind = errorKind(e);
-    const msg = e instanceof Error ? e.message : String(e);
+    const msg = messageOf(e);
     // A 400 that names the output format means structured outputs are not available on this account.
     return sendJson(res, 200, { ok: false, kind: kind === "bad_request" && /output_config|format|schema|structured/i.test(msg) ? "structured" : kind, status: e?.status ?? null, message: msg, deep });
   }
@@ -581,7 +534,6 @@ async function testSettings(req, res) {
 
 /** GET /api/library (index), /api/library/meta, /api/library/games/<id>: files of the library folder. */
 async function library(req, res, rest) {
-  if (!sameOrigin(req)) return sendJson(res, 403, { error: "cross-origin requests are not allowed" });
   if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" });
   const game = /^\/games\/([A-Za-z0-9_-]{1,80})$/.exec(rest)?.[1];
   const file = rest === "" ? "index.json" : rest === "/meta" ? "meta.json" : game ? path.join("games", `${game}.json`) : null;
@@ -641,15 +593,14 @@ async function serveStatic(req, res) {
 export const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://x");
+    // One check for everything that can read settings or spend money, also for what will be added. The unread body is drained, so
+    // that the connection closes cleanly.
+    if (url.pathname.startsWith("/api/") && !sameOrigin(req)) return req.resume(), sendJson(res, 403, { error: "cross-origin requests are not allowed" });
     if (url.pathname === "/api/assist/status") {
-      if (!sameOrigin(req)) return sendJson(res, 403, { error: "cross-origin requests are not allowed" });
       return sendJson(res, 200, { available: provider() !== "anthropic" || !!client, provider: PROVIDERS[provider()].name, model: settings.model, credentials: credentialSource(), error: provider() === "anthropic" ? clientError : null });
     }
     if (url.pathname === "/api/settings") {
-      if (req.method === "GET") {
-        if (!sameOrigin(req)) return sendJson(res, 403, { error: "cross-origin requests are not allowed" });
-        return sendJson(res, 200, settingsView());
-      }
+      if (req.method === "GET") return sendJson(res, 200, settingsView());
       if (req.method === "POST") return await updateSettings(req, res);
       return sendJson(res, 405, { error: "GET or POST only" });
     }
@@ -669,7 +620,7 @@ export const server = http.createServer(async (req, res) => {
     if (req.method !== "GET" && req.method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
     return await serveStatic(req, res);
   } catch (e) {
-    console.error(e);
+    console.error(redact(e?.stack ?? e));
     if (!res.headersSent) sendJson(res, 500, { error: "internal error" });
     else res.end();
   }
@@ -685,6 +636,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const cred = credentialSource();
     console.log(`ARGUS on http://${HOST}:${PORT}  (model ${settings.model}; credentials: ${cred ?? "none found — enter an API key in Settings (⚙)"})`);
     // The SDK honours these from the environment; say so, so a proxy or injected header is never a surprise.
+    for (const id of Object.keys(PROVIDERS)) if (brokenEnvKey(id)) console.log(`  note: ${brokenEnvKey(id)} is ignored — it contains characters that no API key has`);
     for (const p of Object.values(PROVIDERS)) if (process.env[p.baseEnv]) console.log(`  note: ${p.baseEnv} is set — ${p.name} requests go to ${hostOf(process.env[p.baseEnv])}`);
     if (process.env.ANTHROPIC_CUSTOM_HEADERS) console.log("  note: ANTHROPIC_CUSTOM_HEADERS is set — extra headers are added to every API request");
   });

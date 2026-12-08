@@ -108,14 +108,6 @@ impl Lane {
             Lane::Bot => Coord::new(12_800.0, 1_700.0),
         }
     }
-    /// Radius around [`Lane::focus`] that counts as "being in lane" for gank detection.
-    /// Mid is tighter because junglers cross the mid lane between camps.
-    pub fn focus_radius(self) -> f32 {
-        match self {
-            Lane::Mid => 2_000.0,
-            _ => 3_000.0,
-        }
-    }
     pub fn index(self) -> usize {
         self as usize
     }

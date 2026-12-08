@@ -327,14 +327,18 @@ fn sample_opponent(o: &Opponent, u: &[f32; SLOTS]) -> OppPlan {
     }
 }
 
-/// How close a jungler starting on `start` is to `lane` around the first gank.
-fn near(start: JungleStart, lane: GankLane) -> f32 {
+/// How likely a jungler starting on `start` is to be at `lane` around the first gank, relative to the likeliest. A clear ends on the
+/// other half of the map: of the first ganks before 4:30 in 1,697 professional games, those far from the start are about twice as
+/// frequent, for what the lane draws anyway, as those next to it (`argus-qa effects`).
+pub(crate) fn near(start: JungleStart, lane: GankLane) -> f32 {
     match (start, lane) {
-        (JungleStart::Topside, GankLane::Top) | (JungleStart::Botside, GankLane::Bot) => 1.0,
-        (_, GankLane::Mid) => 0.5,
-        _ => 0.0,
+        (JungleStart::Topside, GankLane::Bot) | (JungleStart::Botside, GankLane::Top) => 1.0,
+        (_, GankLane::Mid) => 0.75,
+        _ => 0.5,
     }
 }
+/// At most this near: the jungler waited on the wrong side.
+const WRONG_SIDE: f32 = 0.5;
 
 fn tempo_term(min: f32, us: &Comp, th: &Comp, tempo: Tempo) -> f32 {
     // Early-game champions win early fights and fall off late.
@@ -431,7 +435,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         let n = near(p.jungle_start, o.gank);
         let mut x = -0.4 + 0.5 * (th.early() - us.lane_survival(o.gank)) - WARD_GANK * (our_wards - 4.0) + 0.3 * (inp.opponent.early_aggression - 0.4);
         if counter {
-            x -= 1.0 * n;
+            x -= 0.67 * n;
         }
         if p.first_gank == o.gank && (our_gank_s - o.gank_s).abs() < 40.0 {
             x -= 0.4; // our jungler is already there
@@ -440,7 +444,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         out.their_gank = Some(ok);
         g2 += if ok {
             -350.0
-        } else if counter && n > 0.0 && u[S_COUNTER] < 0.5 * n {
+        } else if counter && u[S_COUNTER] < 0.33 * n {
             400.0 // counter-gank turned it around
         } else {
             60.0
@@ -448,7 +452,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
     }
     match p.jungle_focus {
         JungleFocus::Farm => g2 += 40.0,
-        JungleFocus::CounterGank if o.gank == GankLane::None || near(p.jungle_start, o.gank) == 0.0 => g2 -= 120.0, // waited on the wrong side
+        JungleFocus::CounterGank if o.gank == GankLane::None || near(p.jungle_start, o.gank) <= WRONG_SIDE => g2 -= 120.0, // waited on the wrong side
         _ => {}
     }
     if p.first_gank != GankLane::None {
@@ -464,12 +468,12 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
             JungleFocus::CounterGank => 0.0,
         };
         let their_jg = if o.gank == GankLane::None { near(o.start, lane) } else { 0.0 };
-        let x = -0.4 + 0.5 * (us.early() - th.lane_survival(lane)) - WARD_GANK * (o.wards - 4.0) + timing + focus - 0.6 * their_jg;
+        let x = -0.4 + 0.5 * (us.early() - th.lane_survival(lane)) - WARD_GANK * (o.wards - 4.0) + timing + focus - 0.4 * their_jg;
         let ok = u[S_OUR_GANK] < sig(x);
         out.our_gank = Some(ok);
         g2 += if ok {
             350.0
-        } else if their_jg > 0.0 && u[S_PUNISH] < 0.4 {
+        } else if u[S_PUNISH] < 0.35 * their_jg {
             -350.0
         } else {
             -80.0
@@ -836,14 +840,14 @@ mod tests {
     }
 
     #[test]
-    fn counter_gank_works_only_on_the_right_side() {
+    fn counter_gank_works_best_where_the_clear_ends() {
         let mut inp = input(Plan::default());
         inp.opponent.gank_share = [0.9, 0.0, 0.0];
         let farm = simulate(&inp);
-        let right = simulate(&SimInput { plan: Plan { jungle_focus: JungleFocus::CounterGank, jungle_start: JungleStart::Topside, ..Plan::default() }, ..inp.clone() });
-        let wrong = simulate(&SimInput { plan: Plan { jungle_focus: JungleFocus::CounterGank, jungle_start: JungleStart::Botside, ..Plan::default() }, ..inp.clone() });
+        let right = simulate(&SimInput { plan: Plan { jungle_focus: JungleFocus::CounterGank, jungle_start: JungleStart::Botside, ..Plan::default() }, ..inp.clone() });
+        let wrong = simulate(&SimInput { plan: Plan { jungle_focus: JungleFocus::CounterGank, jungle_start: JungleStart::Topside, ..Plan::default() }, ..inp.clone() });
         assert!(right.their_gank_success.unwrap() < farm.their_gank_success.unwrap() - 0.1);
-        assert!((wrong.their_gank_success.unwrap() - farm.their_gank_success.unwrap()).abs() < 0.02);
+        assert!(right.their_gank_success.unwrap() < wrong.their_gank_success.unwrap() - 0.05, "a clear from the bottom ends at the top");
         assert!(right.contributions[1] > farm.contributions[1]);
         assert!(wrong.contributions[1] < farm.contributions[1], "waiting on the wrong side costs farm");
     }

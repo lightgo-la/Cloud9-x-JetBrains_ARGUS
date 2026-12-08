@@ -8,6 +8,7 @@
 mod effects;
 mod features;
 mod grid;
+mod plans;
 mod qa;
 mod qc;
 mod real;
@@ -65,7 +66,8 @@ fn main() {
         Some("qa") => {
             let runs: u64 = arg(&args, "--runs", 1_000);
             let seed: u64 = arg(&args, "--seed", 7_000_000);
-            let (mut analysis, mut riot, mut draft) = (Book::default(), Book::default(), Book::default());
+            let (mut analysis, mut riot, mut draft, mut plans) = (Book::default(), Book::default(), Book::default(), Book::default());
+            let mut worth = plans::PlanStats::default();
             let mut extra = qa::QaExtra::default();
             let t0 = Instant::now();
             for i in 0..runs {
@@ -74,6 +76,7 @@ fn main() {
                 if let Err(p) = tally::guarded(|| qa::draft_run(i, s, &db, &mut draft, &mut extra.draft)) {
                     draft.check("draft: no panic", false, || format!("run {i}: {p}"));
                 }
+                plans::run(i, s, &db, &mut plans, &mut worth);
                 if (i + 1) % 100 == 0 {
                     eprintln!("qa {}/{runs} ({:.0}s)", i + 1, t0.elapsed().as_secs_f64());
                 }
@@ -81,6 +84,11 @@ fn main() {
             analysis.print(&format!("QA analysis accuracy ({runs} games × 2 sides)"));
             riot.print("QA same games via Riot Match-V5 (60 s frames)");
             draft.print(&format!("QA draft quality ({runs} drafts)"));
+            plans.print(&format!("QA suggested plans ({runs} matchups)"));
+            println!("Plan against the default plan: plans, average points, noticeably better / worse");
+            for (name, (n, sum, up, down)) in &worth.0 {
+                println!("  {name:<17} {n:>5}  {:+5.1}  {:>3.0}% / {:.0}%", sum / *n as f64 * 100.0, *up as f64 / *n as f64 * 100.0, *down as f64 / *n as f64 * 100.0);
+            }
             let d = &extra.draft;
             let n = d.games.max(1) as f64;
             let mut lat = d.recommend_ms.clone();
@@ -92,15 +100,15 @@ fn main() {
             println!("Engine warnings: {:?}", d.warning_counts);
             println!("Closed loop: side-lane avg +{:.2} over {} cases, early avg +{:.2} over {} cases", d.link_side_gain / d.link_side_cases.max(1) as f64, d.link_side_cases, d.link_early_gain / d.link_early_cases.max(1) as f64, d.link_early_cases);
             println!("Counter-warnings per comp vs that opponent: linked {:.3} vs unlinked {:.3} ({} cases)", d.counter_warn_linked as f64 / d.counter_cases.max(1) as f64, d.counter_warn_unlinked as f64 / d.counter_cases.max(1) as f64, d.counter_cases);
-            println!("Recommend latency (depth 3, native): p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms", pctl(0.5), pctl(0.95), pctl(1.0));
+            println!("Recommend latency (depth 4, native): p50 {:.2} ms, p95 {:.2} ms, max {:.2} ms", pctl(0.5), pctl(0.95), pctl(1.0));
             if !errs.is_empty() {
                 println!("First-gank time error: median {:.1}s, p5 {:.1}s, p95 {:.1}s", errs[errs.len() / 2], errs[errs.len() / 20], errs[errs.len() * 19 / 20]);
             }
             println!("\nQA: {runs} runs in {:.1}s", t0.elapsed().as_secs_f64());
-            write("qa-report.json", &serde_json::json!({"runs": runs, "seed": seed, "analysis": analysis, "riot": riot, "draft": draft, "draft_stats": {
+            write("qa-report.json", &serde_json::json!({"runs": runs, "seed": seed, "analysis": analysis, "riot": riot, "draft": draft, "plans": plans, "plan_worth": worth, "draft_stats": {
                 "engine_score": d.engine_score / n, "random_score": d.random_score / n, "warning_counts": d.warning_counts,
                 "latency_ms": {"p50": pctl(0.5), "p95": pctl(0.95), "max": pctl(1.0)}}}));
-            let hard = analysis.failures() + riot.failures() + draft.failures();
+            let hard = analysis.failures() + riot.failures() + draft.failures() + plans.failures();
             println!("QA: {hard} checks missed their target");
             std::process::exit((hard > 0) as i32);
         }

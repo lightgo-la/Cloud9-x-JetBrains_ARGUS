@@ -2,7 +2,7 @@
 
 use crate::champions::ChampionDb;
 use crate::champset::{ChampId, ChampSet};
-use crate::draft::{Action, DraftError, DraftState, NO_BAN, PRO_ORDER};
+use crate::draft::{DraftError, DraftState, NO_BAN};
 use argus_domain::Side;
 use serde::{Deserialize, Serialize};
 
@@ -54,6 +54,8 @@ pub struct Series {
     pub best_of: u8,
     pub games: Vec<GameRecord>,
     pub us_side: Side,
+    /// The side that drafts first in the current game.
+    pub first: Side,
     pub draft: DraftState,
     /// Moves of the current game (`NO_BAN` = skipped ban), for undo.
     history: Vec<ChampId>,
@@ -66,9 +68,16 @@ pub struct SavedSeries {
     pub mode: FearlessMode,
     pub best_of: u8,
     pub us_side: Side,
+    /// Series saved before the order could be chosen have blue first.
+    #[serde(default = "blue")]
+    pub first: Side,
     pub games: Vec<SavedGame>,
     /// Moves of the current game in order; `None` is a skipped ban.
     pub moves: Vec<Option<String>>,
+}
+
+fn blue() -> Side {
+    Side::Blue
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -87,6 +96,7 @@ impl Series {
             mode: self.mode,
             best_of: self.best_of,
             us_side: self.us_side,
+            first: self.first,
             games: self
                 .games
                 .iter()
@@ -97,14 +107,13 @@ impl Series {
     }
 
     /// Rebuilds a saved series by replaying it through the rules of the draft, so a stored file can never produce an
-    /// impossible one. Only the role rule is left out: which roles a champion can play depends on the table (and on the
-    /// professional statistics, which can be switched off), and a coach must not lose a draft because of that.
+    /// impossible one.
     pub fn restore(db: &ChampionDb, saved: &SavedSeries) -> Result<Series, String> {
         if saved.best_of == 0 || saved.games.len() >= saved.best_of as usize {
             return Err(format!("{} finished games do not fit a best of {}", saved.games.len(), saved.best_of));
         }
         let ids = |names: &[String]| names.iter().map(|n| db.lookup(n).ok_or_else(|| format!("unknown champion {n:?}"))).collect::<Result<Vec<ChampId>, String>>();
-        let mut s = Series::new(saved.mode, saved.best_of, saved.us_side);
+        let mut s = Series::new(saved.mode, saved.best_of, saved.us_side, saved.first);
         for (i, g) in saved.games.iter().enumerate() {
             let rec = GameRecord { number: i + 1, us_side: g.us_side, us_picks: ids(&g.us_picks)?, them_picks: ids(&g.them_picks)?, us_bans: ids(&g.us_bans)?, them_bans: ids(&g.them_bans)? };
             let picks: ChampSet = rec.us_picks.iter().chain(&rec.them_picks).copied().collect();
@@ -137,10 +146,13 @@ impl Series {
         Ok(s)
     }
 
-    pub fn new(mode: FearlessMode, best_of: u8, us_side: Side) -> Series {
-        let mut s = Series { mode, best_of: best_of.max(1), games: Vec::new(), us_side, draft: DraftState::new([ChampSet::EMPTY; 2]), history: Vec::new() };
-        s.draft = DraftState::new(s.locks_by_side());
-        s
+    /// `first` drafts first; it does not depend on the side of the map.
+    pub fn new(mode: FearlessMode, best_of: u8, us_side: Side, first: Side) -> Series {
+        Series { mode, best_of: best_of.max(1), games: Vec::new(), us_side, first, draft: DraftState::new([ChampSet::EMPTY; 2]).starting(first), history: Vec::new() }
+    }
+
+    fn fresh_draft(&self) -> DraftState {
+        DraftState::new(self.locks_by_side()).starting(self.first)
     }
 
     pub fn game_number(&self) -> usize {
@@ -204,7 +216,7 @@ impl Series {
         if self.history.pop().is_none() {
             return false;
         }
-        let mut d = DraftState::new(self.locks_by_side());
+        let mut d = self.fresh_draft();
         for &id in &self.history {
             if id == NO_BAN {
                 let _ = d.skip_ban();
@@ -218,11 +230,11 @@ impl Series {
 
     pub fn reset_game(&mut self) {
         self.history.clear();
-        self.draft = DraftState::new(self.locks_by_side());
+        self.draft = self.fresh_draft();
     }
 
     /// Records the finished game and starts the next one with updated locks.
-    pub fn finish_game(&mut self, next_us_side: Side) -> Result<(), DraftError> {
+    pub fn finish_game(&mut self, next_us_side: Side, next_first: Side) -> Result<(), DraftError> {
         if !self.draft.is_complete() {
             return Err(DraftError::GameNotComplete);
         }
@@ -240,16 +252,13 @@ impl Series {
             them_bans: bans(us.other()),
         });
         self.us_side = next_us_side;
+        self.first = next_first;
         self.reset_game();
         Ok(())
     }
 
     pub fn history(&self) -> &[ChampId] {
         &self.history
-    }
-
-    pub fn step_labels() -> Vec<(Side, Action)> {
-        PRO_ORDER.to_vec()
     }
 }
 
@@ -275,9 +284,9 @@ mod tests {
     #[test]
     fn hard_fearless_locks_both_teams() {
         let db = ChampionDb::builtin();
-        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue);
+        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue, Side::Blue);
         full_game(&db, &mut s, G1);
-        s.finish_game(Side::Red).unwrap();
+        s.finish_game(Side::Red, Side::Blue).unwrap();
         let (us, them) = s.locks();
         assert_eq!(us.len(), 10);
         assert_eq!(us, them);
@@ -294,9 +303,9 @@ mod tests {
     #[test]
     fn soft_fearless_locks_only_own_picks() {
         let db = ChampionDb::builtin();
-        let mut s = Series::new(FearlessMode::Soft, 5, Side::Blue);
+        let mut s = Series::new(FearlessMode::Soft, 5, Side::Blue, Side::Blue);
         full_game(&db, &mut s, G1);
-        s.finish_game(Side::Blue).unwrap();
+        s.finish_game(Side::Blue, Side::Blue).unwrap();
         let cait = db.lookup("Caitlyn").unwrap(); // our pick in game 1
         let ahri = db.lookup("Ahri").unwrap(); // their pick
         let (us, them) = s.locks();
@@ -315,7 +324,7 @@ mod tests {
     #[test]
     fn undo_and_series_end() {
         let db = ChampionDb::builtin();
-        let mut s = Series::new(FearlessMode::Hard, 2, Side::Blue);
+        let mut s = Series::new(FearlessMode::Hard, 2, Side::Blue, Side::Blue);
         s.apply(&db, db.lookup("Azir").unwrap()).unwrap();
         s.skip_ban().unwrap();
         assert_eq!(s.draft.step, 2);
@@ -323,9 +332,9 @@ mod tests {
         assert_eq!(s.draft.step, 1);
         assert!(s.undo());
         assert!(!s.undo());
-        assert_eq!(s.finish_game(Side::Red), Err(DraftError::GameNotComplete));
+        assert_eq!(s.finish_game(Side::Red, Side::Blue), Err(DraftError::GameNotComplete));
         full_game(&db, &mut s, G1);
-        s.finish_game(Side::Red).unwrap();
+        s.finish_game(Side::Red, Side::Blue).unwrap();
         assert_eq!(s.game_number(), 2);
         // Game 2 of a Bo2 is the last one.
         let g2: Vec<&str> = vec![
@@ -335,15 +344,15 @@ mod tests {
         for n in g2 {
             s.apply(&db, db.lookup(n).unwrap()).unwrap_or_else(|e| panic!("{n}: {e}"));
         }
-        assert_eq!(s.finish_game(Side::Blue), Err(DraftError::SeriesOver));
+        assert_eq!(s.finish_game(Side::Blue, Side::Blue), Err(DraftError::SeriesOver));
     }
 
     #[test]
     fn a_saved_series_comes_back_exactly() {
         let db = ChampionDb::builtin();
-        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue);
+        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue, Side::Blue);
         full_game(&db, &mut s, G1);
-        s.finish_game(Side::Red).unwrap();
+        s.finish_game(Side::Red, Side::Blue).unwrap();
         s.skip_ban().unwrap();
         s.apply(&db, db.lookup("Zed").unwrap()).unwrap();
         let json = serde_json::to_string(&s.save(&db)).unwrap();
@@ -357,11 +366,30 @@ mod tests {
     }
 
     #[test]
+    fn the_draft_order_belongs_to_the_game_and_is_saved() {
+        let db = ChampionDb::builtin();
+        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue, Side::Red);
+        assert_eq!(s.us_turn(), Some(false), "we are blue, red drafts first");
+        full_game(&db, &mut s, G1);
+        assert_eq!(s.draft.picks(Side::Red)[0], db.lookup("Caitlyn").unwrap());
+        s.finish_game(Side::Red, Side::Red).unwrap();
+        assert_eq!(s.us_turn(), Some(true));
+        s.apply(&db, db.lookup("Zed").unwrap()).unwrap();
+        s.undo();
+        assert_eq!(s.us_turn(), Some(true), "undo keeps the order");
+        let saved = serde_json::to_value(s.save(&db)).unwrap();
+        assert_eq!(Series::restore(&db, &serde_json::from_value(saved.clone()).unwrap()).unwrap().first, Side::Red);
+        let mut old = saved;
+        old.as_object_mut().unwrap().remove("first");
+        assert_eq!(Series::restore(&db, &serde_json::from_value(old).unwrap()).unwrap().first, Side::Blue);
+    }
+
+    #[test]
     fn a_draft_survives_a_table_that_knows_fewer_roles() {
         let mut db = ChampionDb::builtin();
         let brand = db.lookup("Brand").unwrap();
         db.add_roles(brand, 1 << Role::Jungle.index());
-        let mut s = Series::new(FearlessMode::Off, 1, Side::Blue);
+        let mut s = Series::new(FearlessMode::Off, 1, Side::Blue, Side::Blue);
         for _ in 0..6 {
             s.skip_ban().unwrap();
         }
@@ -381,7 +409,7 @@ mod tests {
         let one = SavedGame { us_side: Side::Blue, us_picks: names(&["Ornn", "Vi", "Ahri", "Jinx", "Lulu"]), them_picks: names(&["Gnar", "Sejuani", "Azir", "Kai'Sa", "Rell"]), us_bans: names(&["Yone"]), them_bans: vec![] };
         // The second game swaps the teams' champions.
         let two = SavedGame { us_picks: one.them_picks.clone(), them_picks: one.us_picks.clone(), ..one.clone() };
-        let load = |mode, games: &[&SavedGame]| Series::restore(&db, &SavedSeries { mode, best_of: 5, us_side: Side::Blue, games: games.iter().map(|g| (*g).clone()).collect(), moves: vec![] });
+        let load = |mode, games: &[&SavedGame]| Series::restore(&db, &SavedSeries { mode, best_of: 5, us_side: Side::Blue, first: Side::Blue, games: games.iter().map(|g| (*g).clone()).collect(), moves: vec![] });
         assert!(load(FearlessMode::Hard, &[&one]).is_ok());
         assert!(load(FearlessMode::Hard, &[&one, &two]).unwrap_err().contains("already played"));
         assert!(load(FearlessMode::Soft, &[&one, &two]).is_ok(), "a team may play what the other has played");
@@ -408,9 +436,9 @@ mod tests {
     #[test]
     fn a_damaged_save_is_refused() {
         let db = ChampionDb::builtin();
-        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue);
+        let mut s = Series::new(FearlessMode::Hard, 3, Side::Blue, Side::Blue);
         full_game(&db, &mut s, G1);
-        s.finish_game(Side::Blue).unwrap();
+        s.finish_game(Side::Blue, Side::Blue).unwrap();
         let good = s.save(&db);
         let bad = |f: &dyn Fn(&mut SavedSeries)| {
             let mut x = good.clone();

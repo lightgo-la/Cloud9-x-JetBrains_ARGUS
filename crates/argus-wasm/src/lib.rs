@@ -87,8 +87,8 @@ impl Argus {
     pub fn champions(&self) -> String {
         self.e.champions_json()
     }
-    pub fn series_new(&mut self, mode: &str, best_of: u8, us_side: &str) -> Result<String, JsError> {
-        self.e.series_new(mode, best_of, us_side).map_err(js)
+    pub fn series_new(&mut self, mode: &str, best_of: u8, us_side: &str, first: &str) -> Result<String, JsError> {
+        self.e.series_new(mode, best_of, us_side, first).map_err(js)
     }
     pub fn load_draft_meta(&mut self, json: &str) -> Result<String, JsError> {
         self.e.load_draft_meta(json).map_err(js)
@@ -123,8 +123,8 @@ impl Argus {
     pub fn draft_reset(&mut self) -> String {
         self.e.draft_reset()
     }
-    pub fn draft_next_game(&mut self, us_side: &str) -> Result<String, JsError> {
-        self.e.draft_next_game(us_side).map_err(js)
+    pub fn draft_next_game(&mut self, us_side: &str, first: &str) -> Result<String, JsError> {
+        self.e.draft_next_game(us_side, first).map_err(js)
     }
     pub fn scenario_inputs(&self) -> String {
         self.e.scenario_inputs_json()

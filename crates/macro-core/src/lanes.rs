@@ -66,6 +66,7 @@ pub fn analyze(games: &[TeamGame]) -> LaneReport {
     let mut r = LaneReport { games: games.len(), ..Default::default() };
     let w = if games.is_empty() { 0.0 } else { 1.0 / games.len() as f32 };
     let mut mid_games = 0;
+    let mut mid_game = ZoneShare::default();
     for &g in games {
         let early = zone_share(g, Role::Bot, EARLY);
         add(&mut r.adc_early, early, w);
@@ -75,12 +76,14 @@ pub fn analyze(games: &[TeamGame]) -> LaneReport {
         if g.m.duration > MID_GAME.0 {
             mid_games += 1;
             let mid = zone_share(g, Role::Bot, MID_GAME);
-            add(&mut r.adc_mid_game, mid, w);
+            add(&mut mid_game, mid, 1.0);
             if mid.mid > ADC_MID_SHARE {
                 r.adc_mid_games.push(g.m.match_id.clone());
             }
         }
     }
+    // Games that ended before do not count: the shares add up to one.
+    add(&mut r.adc_mid_game, mid_game, if mid_games > 0 { 1.0 / mid_games as f32 } else { 0.0 });
     r.lane_swap_rate = rate(r.lane_swap_games.len(), games.len());
     r.adc_mid_rate = rate(r.adc_mid_games.len(), mid_games);
     r

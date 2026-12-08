@@ -5,9 +5,14 @@
 //! Against a professional team the plans answer what that team does more or less than the others of its season: the most
 //! distinctive traits come first, so different opponents get different plans. Synthetic teams have no league; their planted
 //! habits (first-gank lane, invades) are answered directly.
+//!
+//! Every plan has a gank of its own: in professional games an early gank goes with 260 to 410 gold more at 15:00 (`argus-qa effects`),
+//! also for a jungler who waits to counter-gank. What a plan does not need for its answer is then fitted to the two compositions (`tuned`).
 
 use crate::plan::*;
-use crate::sim::{Comp, Opponent, Place, SIDE, Traits};
+use crate::sim::{Comp, NOTICEABLE, Opponent, Place, SIDE, SimInput, Traits, simulate};
+#[cfg(test)]
+use crate::sim::near;
 use serde::Serialize;
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -16,6 +21,9 @@ pub struct Evidence {
     pub value: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lane: Option<GankLane>,
+    /// `tuned`: what was changed for the compositions; the value is the gain in the model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<Change>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -32,7 +40,11 @@ pub struct Suggested {
 const LANES: [GankLane; 3] = [GankLane::Top, GankLane::Mid, GankLane::Bot];
 
 fn ev(code: &'static str, value: f32) -> Evidence {
-    Evidence { code, value, lane: None }
+    Evidence { code, value, lane: None, change: None }
+}
+
+fn ev_lane(code: &'static str, value: f32, lane: GankLane) -> Evidence {
+    Evidence { lane: Some(lane), ..ev(code, value) }
 }
 
 fn formation_for(us: &Comp, them: &Comp) -> (LateFormation, Evidence) {
@@ -71,9 +83,10 @@ fn against_professionals(t: &Traits, opp: &Opponent, us: &Comp, them: &Comp, min
     let (late, late_ev) = formation_for(us, them);
     let edge = us.early() - them.early();
     let weakest = LANES.into_iter().min_by(|a, b| them.lane_survival(*a).total_cmp(&them.lane_survival(*b))).unwrap_or(GankLane::Mid);
-    let weak_ev = Evidence { code: "weakest_lane", value: them.lane_survival(weakest), lane: Some(weakest) };
+    let weak_ev = ev_lane("weakest_lane", them.lane_survival(weakest), weakest);
     let their_top = opp.topside_rate >= 0.5;
-    let away = if their_top { JungleStart::Botside } else { JungleStart::Topside };
+    // Clears end on the other half of the map: starting opposite keeps the junglers apart, starting like them leads to the same lane.
+    let (away, along) = if their_top { (JungleStart::Botside, JungleStart::Topside) } else { (JungleStart::Topside, JungleStart::Botside) };
     let base = Plan { first_gank: weakest, late_formation: late, ..Plan::default() };
     let jungle = place("more:enemy_jungle", "less:enemy_jungle", t.enemy_jungle);
     let kills = place("more:early_kills", "less:early_kills", t.early_kills);
@@ -88,7 +101,7 @@ fn against_professionals(t: &Traits, opp: &Opponent, us: &Comp, them: &Comp, min
     let splitting = if us.splitter() >= 3.5 { LateFormation::OneThreeOne } else if us.splitter() >= 3.0 { LateFormation::OneFour } else { LateFormation::Grouped };
 
     let mut plans: Vec<(f32, Suggested)> = vec![
-        (aggression, Suggested { template: "match_aggression", plan: Plan { jungle_start: away, first_gank: GankLane::None, jungle_focus: JungleFocus::CounterGank, vision: Level3::High, tempo: if edge > 0.2 { Tempo::Balanced } else { Tempo::Scaling }, ..base }, evidence: vec![jungle.clone(), kills.clone(), ev("early_edge", edge)], confidence: None }),
+        (aggression, Suggested { template: "match_aggression", plan: Plan { jungle_start: along, jungle_focus: JungleFocus::CounterGank, vision: Level3::High, tempo: if edge > 0.2 { Tempo::Balanced } else { Tempo::Scaling }, ..base }, evidence: vec![jungle.clone(), kills.clone(), ev("early_edge", edge)], confidence: None }),
         (1.0 - aggression, Suggested { template: "press_passive", plan: Plan { jungle_start: away, first_gank: weakest, gank_timing: Timing::Early, jungle_focus: JungleFocus::Gank, objective_focus: ObjectiveFocus::TopSide, tempo: if edge > -0.2 { Tempo::Early } else { Tempo::Balanced }, ..base }, evidence: vec![jungle, kills, weak_ev.clone()], confidence: None }),
         (more_vision, Suggested { template: "avoid_vision", plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::TopSide, jungle_focus: JungleFocus::Farm, ..base }, evidence: vec![vision.clone(), late_ev.clone()], confidence: None }),
         (1.0 - more_vision, Suggested { template: "own_the_river", plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::Dragon, first_gank: weakest, ..base }, evidence: vec![vision, weak_ev.clone()], confidence: None }),
@@ -124,31 +137,23 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
     let mut out = Vec::new();
     let (late, late_ev) = formation_for(us, them);
     let early_edge = us.early() - them.early();
+    let weakest = LANES.into_iter().min_by(|a, b| them.lane_survival(*a).total_cmp(&them.lane_survival(*b))).unwrap_or(GankLane::Mid);
+    let base = Plan { level1: if opp.invade_rate >= 0.35 { Level1::Defend } else { Level1::Standard }, first_gank: weakest, late_formation: late, ..Plan::default() };
 
-    // 1) Punish their first gank: start on that side and counter-gank.
+    // 1) Punish their first gank: clear towards that side, counter-gank, and gank there ourselves if they do not come.
     let (main_i, &main_share) = opp.gank_share.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
     if opp.enough_games && opp.ganks_reliable && main_share >= 0.5 {
         let lane = LANES[main_i];
         let start = match lane {
-            GankLane::Bot => JungleStart::Botside,
-            _ => JungleStart::Topside,
+            GankLane::Top => JungleStart::Botside,
+            GankLane::Bot => JungleStart::Topside,
+            _ => if opp.topside_rate >= 0.5 { JungleStart::Topside } else { JungleStart::Botside }, // mid: along with them
         };
         out.push(Suggested {
             template: "punish_gank",
-            plan: Plan {
-                jungle_start: start,
-                level1: if opp.invade_rate >= 0.35 { Level1::Defend } else { Level1::Standard },
-                first_gank: GankLane::None,
-                gank_timing: Timing::Standard,
-                jungle_focus: JungleFocus::CounterGank,
-                vision: Level3::Medium,
-                objective_focus: ObjectiveFocus::Balanced,
-                lane_swap: false,
-                late_formation: late,
-                tempo: Tempo::Balanced,
-            },
+            plan: Plan { jungle_start: start, first_gank: lane, jungle_focus: JungleFocus::CounterGank, ..base },
             evidence: vec![
-                Evidence { code: "gank_share", value: main_share, lane: Some(lane) },
+                ev_lane("gank_share", main_share, lane),
                 ev("mean_first_gank_s", opp.mean_first_gank_s),
                 ev("invade_rate", opp.invade_rate),
                 late_ev.clone(),
@@ -158,7 +163,7 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
     } else {
         out.push(Suggested {
             template: "standard_control",
-            plan: Plan { level1: if opp.invade_rate >= 0.35 { Level1::Defend } else { Level1::Standard }, late_formation: late, ..Plan::default() },
+            plan: base,
             evidence: vec![ev("ganks_unclear", main_share), ev("invade_rate", opp.invade_rate), late_ev.clone()],
             confidence: None,
         });
@@ -169,7 +174,7 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
     if opp.enough_games && splits >= 0.7 {
         out.push(Suggested {
             template: "break_split",
-            plan: Plan { late_formation: LateFormation::Grouped, objective_focus: ObjectiveFocus::Dragon, ..Plan::default() },
+            plan: Plan { late_formation: LateFormation::Grouped, objective_focus: ObjectiveFocus::Dragon, ..base },
             evidence: vec![ev("their_split_share", splits), ev("teamfight_edge", us.fight() - them.fight())],
             confidence: None,
         });
@@ -177,14 +182,13 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
     if opp.enough_games && opp.dragon_wards_per_window >= 6.0 {
         out.push(Suggested {
             template: "avoid_vision",
-            plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::TopSide, late_formation: late, ..Plan::default() },
+            plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::TopSide, ..base },
             evidence: vec![ev("their_dragon_wards", opp.dragon_wards_per_window), late_ev.clone()],
             confidence: None,
         });
     }
 
     // 3) Out-tempo them early: hit their weakest laner first, invade if we are stronger.
-    let weakest = *LANES.iter().min_by(|a, b| them.lane_survival(**a).total_cmp(&them.lane_survival(**b))).unwrap();
     let invade = early_edge > 0.2 && opp.invade_rate < 0.5;
     // Path away from their usual start so our gank meets no jungler.
     let their_start_top = opp.topside_rate >= 0.5;
@@ -192,19 +196,17 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
         template: "early_tempo",
         plan: Plan {
             jungle_start: if their_start_top { JungleStart::Botside } else { JungleStart::Topside },
-            level1: if invade { Level1::Invade } else { Level1::Standard },
-            first_gank: weakest,
+            level1: if invade { Level1::Invade } else { base.level1 },
             gank_timing: Timing::Early,
             jungle_focus: JungleFocus::Gank,
-            vision: Level3::Medium,
             objective_focus: ObjectiveFocus::Dragon,
-            lane_swap: false,
             late_formation: if us.fight() >= them.fight() { LateFormation::Grouped } else { LateFormation::OneFour },
             tempo: Tempo::Early,
+            ..base
         },
         evidence: vec![
             ev("early_edge", early_edge),
-            Evidence { code: "weakest_lane", value: them.lane_survival(weakest), lane: Some(weakest) },
+            ev_lane("weakest_lane", them.lane_survival(weakest), weakest),
             ev("their_topside_rate", opp.topside_rate),
         ],
         confidence: None,
@@ -215,15 +217,12 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
         template: "vision_control",
         plan: Plan {
             jungle_start: if their_start_top { JungleStart::Topside } else { JungleStart::Botside },
-            level1: if opp.invade_rate >= 0.35 { Level1::Defend } else { Level1::Standard },
-            first_gank: GankLane::None,
-            gank_timing: Timing::Standard,
-            jungle_focus: JungleFocus::Farm,
             vision: Level3::High,
             objective_focus: ObjectiveFocus::Dragon,
-            lane_swap: false,
             late_formation: if us.roles[0][SIDE] >= 4.0 { LateFormation::OneThreeOne } else { late },
-            tempo: Tempo::Scaling,
+            // Waiting for the late game pays only for a composition that is better in it.
+            tempo: if early_edge < -0.2 { Tempo::Scaling } else { Tempo::Balanced },
+            ..base
         },
         evidence: vec![ev("their_dragon_wards", opp.dragon_wards_per_window), ev("early_edge", early_edge), late_ev],
         confidence: None,
@@ -232,10 +231,51 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
     out
 }
 
+/// What a template leaves open. The rest is its answer to the opponent, or rests on assumptions of the model (level 1, tempo, objective
+/// side) that must not decide a suggestion.
+fn open_fields(template: &str) -> &'static [&'static str] {
+    match template {
+        "standard_control" => &["late_formation", "vision", "first_gank"],
+        "punish_gank" | "early_tempo" | "press_passive" | "path_away" => &["late_formation", "vision"],
+        "avoid_vision" | "own_the_river" | "vision_control" | "match_aggression" => &["late_formation", "first_gank"],
+        "break_split" => &["vision", "first_gank"],
+        _ => &[], // stretch_group: gank top, high vision and the formation are its answer
+    }
+}
+
+/// `suggest`, with the open parts of every plan fitted to the two compositions: a change is made if the model finds it noticeably better,
+/// and it is named in the evidence. Uses luck of its own, so that a later simulation is not the one the plan was chosen on.
+pub fn tuned(base: &SimInput) -> Vec<Suggested> {
+    let win = |plan: Plan| simulate(&SimInput { plan, runs: 4000, seed: 0x007E_57ED, ..base.clone() }).win_rate;
+    let mut out = suggest(&base.opponent, &base.us, &base.them);
+    for i in 0..out.len() {
+        let open = open_fields(out[i].template);
+        let mut now = win(out[i].plan);
+        let mut changed: Vec<&str> = Vec::new();
+        while changed.len() < open.len() {
+            let better = out[i]
+                .plan
+                .neighbours()
+                .into_iter()
+                .filter(|(c, p)| open.contains(&c.field) && !changed.contains(&c.field) && p.first_gank != GankLane::None && out.iter().all(|o| o.plan != *p))
+                .map(|(c, p)| (win(p), c, p))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            let Some((w, change, plan)) = better.filter(|b| b.0 - now >= NOTICEABLE) else { break };
+            if change.field == "late_formation" {
+                out[i].evidence.retain(|e| e.code != "teamfight_edge" && e.code != "our_splitter"); // the reason for the other formation
+            }
+            changed.push(change.field);
+            out[i].evidence.push(Evidence { change: Some(change), ..ev("tuned", w - now) });
+            out[i].plan = plan;
+            now = w;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::{SimInput, simulate};
 
     #[test]
     fn three_distinct_plans_with_evidence() {
@@ -245,7 +285,7 @@ mod tests {
         assert_ne!(s[0].plan, s[1].plan);
         assert_ne!(s[1].plan, s[2].plan);
         let p = &s[0];
-        assert_eq!(p.plan.jungle_start, JungleStart::Topside, "their gank goes top");
+        assert_eq!(p.plan.jungle_start, JungleStart::Botside, "their gank goes top, and a clear ends on the other half");
         assert_eq!(p.plan.jungle_focus, JungleFocus::CounterGank);
         assert_eq!(p.plan.level1, Level1::Defend, "they invade half their games");
         assert_eq!(p.evidence[0].lane, Some(GankLane::Top));
@@ -316,5 +356,57 @@ mod tests {
         let punish = run(s[0].plan);
         assert!(punish.their_gank_success.unwrap() < base.their_gank_success.unwrap() - 0.1);
         assert!(punish.contributions[1] > base.contributions[1]);
+    }
+
+    #[test]
+    fn plans_and_model_agree_where_a_jungler_is() {
+        let n = Comp::neutral();
+        let p = |z: f32| Place { z, percentile: 0.95, certainty: 0.9 };
+        for their_top in [true, false] {
+            let start = if their_top { p(2.0) } else { Place { percentile: 0.05, ..p(-2.0) } };
+            let opp = Opponent { topside_rate: if their_top { 0.95 } else { 0.05 }, traits: Some(Traits { topside_start: start, ..Default::default() }), ..Opponent::default() };
+            let s = &suggest(&opp, &n, &n)[0];
+            assert_eq!(s.template, "path_away");
+            let theirs = if their_top { JungleStart::Topside } else { JungleStart::Botside };
+            assert!(near(s.plan.jungle_start, s.plan.first_gank) > near(theirs, s.plan.first_gank), "we are there and they are not");
+            // Waiting for them works where they go, not where they come from.
+            let fight = Opponent { traits: Some(Traits { enemy_jungle: p(2.0), ..Default::default() }), ..opp };
+            let m = &suggest(&fight, &n, &n)[0];
+            assert_eq!((m.template, m.plan.jungle_start), ("match_aggression", theirs));
+        }
+        // The plan against a lane habit beats the same plan with the other start.
+        for (lane, share) in [(GankLane::Top, [0.8, 0.1, 0.1]), (GankLane::Bot, [0.1, 0.1, 0.8])] {
+            let opp = Opponent { gank_share: share, ..Opponent::default() };
+            let plan = suggest(&opp, &n, &n)[0].plan;
+            assert_eq!(plan.first_gank, lane);
+            let run = |jungle_start| simulate(&SimInput { us: n.clone(), them: n.clone(), opponent: opp, plan: Plan { jungle_start, ..plan }, runs: 20_000, seed: 5, blue: None }).contributions[1];
+            let (ours, other) = (run(plan.jungle_start), run(if plan.jungle_start == JungleStart::Topside { JungleStart::Botside } else { JungleStart::Topside }));
+            assert!(ours > other + 20.0, "{lane:?}: {ours} vs {other}");
+        }
+    }
+
+    #[test]
+    fn plans_are_fitted_to_the_compositions_without_losing_their_answer() {
+        let mut splitter = Comp::neutral();
+        splitter.roles[0][SIDE] = 5.0;
+        let opponent = Opponent { gank_share: [0.69, 0.13, 0.13], invade_rate: 0.5, dragon_wards_per_window: 7.0, formation: [0.7, 0.1, 0.2], ..Opponent::default() };
+        // Both teams have a split-pusher: compared with each other ours is nothing special, but the model would use it.
+        let base = SimInput { us: splitter.clone(), them: splitter, opponent, plan: Plan::default(), runs: 100, seed: 1, blue: None };
+        let (plain, fitted) = (suggest(&opponent, &base.us, &base.them), tuned(&base));
+        assert_eq!(fitted.iter().map(|s| s.template).collect::<Vec<_>>(), ["punish_gank", "break_split", "avoid_vision"]);
+        let mut changes = 0;
+        for (a, b) in plain.iter().zip(&fitted) {
+            let named: Vec<&Change> = b.evidence.iter().filter_map(|e| e.change.as_ref()).collect();
+            changes += named.len();
+            assert!(named.iter().all(|c| open_fields(b.template).contains(&c.field)), "{}: {named:?}", b.template);
+            let differ = |x: &Plan, y: &Plan| {
+                let (x, y) = (serde_json::to_value(x).unwrap(), serde_json::to_value(y).unwrap());
+                x.as_object().unwrap().iter().filter(|(k, v)| y[k.as_str()] != **v).count()
+            };
+            assert_eq!(differ(&a.plan, &b.plan), named.len(), "{}: every change is named", b.template);
+        }
+        assert!(changes > 0, "nothing was fitted");
+        assert_eq!(fitted[1].plan.late_formation, LateFormation::Grouped, "grouping is the answer to a split, whatever the model prefers");
+        assert!(fitted.iter().all(|s| s.plan.first_gank != GankLane::None && s.plan.level1 == Level1::Defend));
     }
 }

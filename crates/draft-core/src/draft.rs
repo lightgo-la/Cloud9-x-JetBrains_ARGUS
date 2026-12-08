@@ -15,7 +15,8 @@ pub enum Action {
 use Action::*;
 use Side::*;
 
-/// Standard pro draft: 3 bans each, 3 picks (B R R B B R), 2 bans each (red first), 2 picks (R B B R).
+/// Standard pro draft: 3 bans each, 3 picks (B R R B B R), 2 bans each (red first), 2 picks (R B B R). Written for a game in which
+/// blue drafts first. Since 2026 side and draft order are chosen separately ("First Selection"): see [`DraftState::first`].
 pub const PRO_ORDER: [(Side, Action); 20] = [
     (Blue, Ban), (Red, Ban), (Blue, Ban), (Red, Ban), (Blue, Ban), (Red, Ban),
     (Blue, Pick), (Red, Pick), (Red, Pick), (Blue, Pick), (Blue, Pick), (Red, Pick),
@@ -34,8 +35,6 @@ pub enum DraftError {
     AlreadyPicked,
     /// Fearless: used earlier in the series by the given side.
     Locked { side: Side },
-    /// The pick leaves no way to assign five distinct roles.
-    RoleConflict,
     NotABanTurn,
     UnknownChampion,
     GameNotComplete,
@@ -50,6 +49,8 @@ impl std::fmt::Display for DraftError {
 
 #[derive(Clone, Copy, Debug)]
 pub struct DraftState {
+    /// The side that bans and picks first.
+    pub first: Side,
     pub step: u8,
     pub seq: [ChampId; 20],
     pub bans: [ChampSet; 2],
@@ -62,10 +63,20 @@ pub struct DraftState {
 
 impl DraftState {
     pub fn new(locked: [ChampSet; 2]) -> DraftState {
-        DraftState { step: 0, seq: [NO_BAN; 20], bans: [ChampSet::EMPTY; 2], picks: [ChampSet::EMPTY; 2], locked, pick_list: [[0; 5]; 2], pick_n: [0; 2] }
+        DraftState { first: Blue, step: 0, seq: [NO_BAN; 20], bans: [ChampSet::EMPTY; 2], picks: [ChampSet::EMPTY; 2], locked, pick_list: [[0; 5]; 2], pick_n: [0; 2] }
+    }
+    /// The same draft, opened by the given side.
+    pub fn starting(self, first: Side) -> DraftState {
+        DraftState { first, ..self }
+    }
+    /// Who does what in step `i` (below 20).
+    #[inline]
+    pub fn turn(&self, i: usize) -> (Side, Action) {
+        let (side, action) = PRO_ORDER[i];
+        (if self.first == Blue { side } else { side.other() }, action)
     }
     pub fn current(&self) -> Option<(Side, Action)> {
-        PRO_ORDER.get(self.step as usize).copied()
+        (!self.is_complete()).then(|| self.turn(self.step as usize))
     }
     pub fn is_complete(&self) -> bool {
         self.step as usize >= PRO_ORDER.len()
@@ -85,7 +96,7 @@ impl DraftState {
         &self.pick_list[i][..self.pick_n[i] as usize]
     }
     pub fn bans_of(&self, side: Side) -> Vec<ChampId> {
-        (0..self.step as usize).filter(|&i| PRO_ORDER[i] == (side, Ban)).map(|i| self.seq[i]).collect()
+        (0..self.step as usize).filter(|&i| self.turn(i) == (side, Ban)).map(|i| self.seq[i]).collect()
     }
 
     /// Validates availability (not roles) and advances.
@@ -106,27 +117,12 @@ impl DraftState {
         Ok(())
     }
 
-    /// Like [`apply`](Self::apply) but also rejects picks that make role assignment impossible —
-    /// unless *no* available champion would keep roles assignable. Roles are ARGUS' heuristic,
-    /// not a game rule, so they must never deadlock a draft (e.g. a trimmed champion table late in
-    /// a Fearless Bo5); the composition report then shows `role_conflict`.
+    /// [`apply`](Self::apply) for input from outside. Roles never stand in the way: they are the table's opinion, not a rule of the
+    /// game, and a coach who follows a real draft must be able to enter it (5 % of the professional ones did not fit the table).
+    /// The composition report shows `role_conflict` instead, and the search suggests champions that fit.
     pub fn apply_checked(&mut self, db: &ChampionDb, id: ChampId) -> Result<(), DraftError> {
         if id as usize >= db.len() {
             return Err(DraftError::UnknownChampion);
-        }
-        if let Some((side, Pick)) = self.current() {
-            let mut masks: Vec<u8> = self.picks(side).iter().map(|&c| db.role_mask(c)).collect();
-            masks.push(db.role_mask(id));
-            if assign_roles(&masks).is_none() {
-                let last = masks.len() - 1;
-                let any_feasible = self.pickable(side, db.all()).iter().any(|c| {
-                    masks[last] = db.role_mask(c);
-                    assign_roles(&masks).is_some()
-                });
-                if any_feasible {
-                    return Err(DraftError::RoleConflict);
-                }
-            }
         }
         self.apply(id)
     }
@@ -146,7 +142,7 @@ impl DraftState {
     /// Search hot path: caller guarantees legality.
     #[inline]
     pub fn apply_unchecked(&mut self, id: ChampId) {
-        let (side, action) = PRO_ORDER[self.step as usize];
+        let (side, action) = self.turn(self.step as usize);
         let i = side.index();
         match action {
             Ban => self.bans[i].insert(id),
@@ -186,6 +182,36 @@ pub fn assign_roles(masks: &[u8]) -> Option<[u8; 5]> {
     dfs(masks, 0, 0, &mut out).then_some(out)
 }
 
+/// The likeliest distinct roles of up to five picks, and whether the table knows every champion in its role. If it does not (a
+/// professional surprise, a second bot laner), somebody is put where nobody expects them.
+pub fn likely_roles(db: &ChampionDb, picks: &[ChampId]) -> ([u8; 5], bool) {
+    fn dfs(db: &ChampionDb, picks: &[ChampId], any: bool, used: u8, sum: f32, now: &mut [u8; 5], best: &mut (f32, [u8; 5])) {
+        let i = used.count_ones() as usize;
+        if i == picks.len() {
+            if sum > best.0 {
+                *best = (sum, *now);
+            }
+            return;
+        }
+        let c = db.get(picks[i]);
+        for r in 0..5u8 {
+            if used & (1 << r) == 0 && (any || c.roles & (1 << r) != 0) {
+                now[i] = r;
+                dfs(db, picks, any, used | (1 << r), sum + c.likely[r as usize], now, best);
+            }
+        }
+    }
+    let picks = &picks[..picks.len().min(5)];
+    for any in [false, true] {
+        let mut best = (f32::NEG_INFINITY, [0; 5]);
+        dfs(db, picks, any, 0, 0.0, &mut [0; 5], &mut best);
+        if best.0 > f32::NEG_INFINITY {
+            return (best.1, !any);
+        }
+    }
+    ([0, 1, 2, 3, 4], false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,10 +246,51 @@ mod tests {
         // Red picks two.
         d.apply_checked(&db, id("Ahri")).unwrap();
         d.apply_checked(&db, id("Sejuani")).unwrap();
-        // Blue: a second bot-only champion cannot fit five roles.
-        assert_eq!(d.apply_checked(&db, id("Aphelios")), Err(DraftError::RoleConflict));
-        d.apply_checked(&db, id("Ornn")).unwrap();
-        assert_eq!(d.picks(Side::Blue), &[id("Caitlyn"), id("Ornn")]);
+        // Blue: a second bot laner is unusual, but nothing forbids it.
+        d.apply_checked(&db, id("Aphelios")).unwrap();
+        assert_eq!(d.picks(Side::Blue), &[id("Caitlyn"), id("Aphelios")]);
+        assert_eq!(d.apply_checked(&db, 254), Err(DraftError::UnknownChampion));
+    }
+
+    #[test]
+    fn either_side_can_draft_first() {
+        let db = ChampionDb::builtin();
+        for first in Side::BOTH {
+            let mut d = DraftState::new([ChampSet::EMPTY; 2]).starting(first);
+            let mut sides = Vec::new();
+            for c in 0..20 {
+                sides.push(d.current().unwrap().0 == first);
+                d.apply_checked(&db, c).unwrap();
+            }
+            assert!(d.is_complete() && d.current().is_none());
+            let t = true;
+            let f = false;
+            assert_eq!(sides, [t, f, t, f, t, f, t, f, f, t, t, f, f, t, f, t, f, t, t, f]);
+            assert_eq!(d.picks(first), &[6, 9, 10, 17, 18], "the first side has the first pick and not the last");
+            assert_eq!(d.bans_of(first.other()), &[1, 3, 5, 12, 14]);
+        }
+    }
+
+    #[test]
+    fn the_likeliest_roles_are_chosen() {
+        let mut db = ChampionDb::builtin();
+        let ids = |db: &ChampionDb, names: [&str; 5]| names.map(|n| db.lookup(n).unwrap());
+        let comp = ids(&db, ["Pantheon", "Corki", "Nami", "Taliyah", "Jayce"]);
+        // What professionals play them as in 2026: jungle, bot, support, mid, top.
+        for (c, games) in comp.iter().zip([[2, 40, 1, 0, 9], [0, 0, 8, 60, 0], [0, 0, 0, 0, 50], [0, 6, 70, 1, 0], [40, 8, 9, 0, 0]]) {
+            db.learn_roles(*c, games);
+        }
+        assert_eq!(likely_roles(&db, &comp), ([1, 3, 4, 2, 0], true));
+        // Taliyah bot next to a mid laner is not in the table: Annie stays mid or goes support, everybody has a role.
+        let odd = ids(&db, ["Annie", "Taliyah", "Nami", "Ornn", "Vi"]);
+        let (roles, known) = likely_roles(&db, &odd);
+        assert_eq!((roles[2..].to_vec(), known), (vec![4, 0, 1], false));
+        let mut all = roles;
+        all.sort();
+        assert_eq!(all, [0, 1, 2, 3, 4]);
+        // Without statistics the first role of the table counts.
+        let plain = ChampionDb::builtin();
+        assert_eq!(likely_roles(&plain, &[plain.lookup("Brand").unwrap()]).0[0], 4);
     }
 
     #[test]
@@ -235,58 +302,6 @@ mod tests {
         assert_eq!(d.apply(ahri), Err(DraftError::Locked { side: Side::Blue }));
         assert!(!d.bannable(db.all()).contains(ahri));
         assert!(!d.pickable(Side::Red, db.all()).contains(ahri));
-    }
-
-    #[test]
-    fn roles_never_deadlock_a_draft() {
-        // Only two supports exist and both get banned: blue's 5th pick must still be allowed.
-        let csv = "A,T,5,0,1,1,1,1,1
-B,J,5,0,1,1,1,1,1
-C,M,0,5,1,1,1,1,1
-D,B,5,0,1,1,1,1,1
-E,S,0,1,1,1,1,1,1
-F,S,0,1,1,1,1,1,1
-                   G,T,5,0,1,1,1,1,1
-H,J,5,0,1,1,1,1,1
-I,M,0,5,1,1,1,1,1
-J,B,5,0,1,1,1,1,1
-K,TJMB,3,3,1,1,1,1,1
-L,TJMB,3,3,1,1,1,1,1
-                   M,T,5,0,1,1,1,1,1
-N,J,5,0,1,1,1,1,1
-O,M,0,5,1,1,1,1,1
-P,B,5,0,1,1,1,1,1
-Q,T,5,0,1,1,1,1,1
-R,J,5,0,1,1,1,1,1
-S,M,0,5,1,1,1,1,1
-T,B,5,0,1,1,1,1,1
-U,T,5,0,1,1,1,1,1";
-        let db = ChampionDb::from_csv(csv).unwrap();
-        let id = |n: &str| db.lookup(n).unwrap();
-        let mut d = DraftState::new([ChampSet::EMPTY; 2]);
-        for n in ["E", "F", "K", "L", "M", "N"] {
-            d.apply_checked(&db, id(n)).unwrap(); // bans: both supports gone
-        }
-        for n in ["A", "G", "H", "B", "C", "I"] {
-            d.apply_checked(&db, id(n)).unwrap();
-        }
-        for n in ["O", "P", "Q", "R"] {
-            d.apply_checked(&db, id(n)).unwrap();
-        }
-        d.apply_checked(&db, id("J")).unwrap(); // red 4th
-        d.apply_checked(&db, id("D")).unwrap(); // blue 4th: top, jungle, mid, bot taken
-        // Blue's 5th pick has no support available: anything pickable must be accepted.
-        d.apply_checked(&db, id("S")).unwrap();
-        assert_eq!(d.picks(Side::Blue).len(), 5);
-        // While a feasible alternative exists, an infeasible pick is still refused.
-        let mut e = DraftState::new([ChampSet::EMPTY; 2]);
-        for n in ["K", "L", "M", "N", "O", "P", "A"] {
-            e.apply_checked(&db, id(n)).unwrap();
-        }
-        for n in ["B", "C"] {
-            e.apply_checked(&db, id(n)).unwrap();
-        }
-        assert_eq!(e.apply_checked(&db, id("G")), Err(DraftError::RoleConflict));
     }
 
     #[test]
