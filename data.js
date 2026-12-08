@@ -85,7 +85,10 @@ export async function loadFiles(files) {
     try {
       const text = await f.text();
       readable.push({ id: JSON.parse(trial.load_match(text)).match_id, text });
-    } catch (e) { errors.push(`${f.name}: ${e.message ?? e}`); }
+    } catch (e) {
+      const m = String(e.message ?? e);
+      errors.push(`${f.name}: ${m.startsWith("not played on Summoner's Rift") ? t("load_map") : m}`);
+    }
   }
   trial.free();
   if (errors.length) showError(new Error(errors.join(" · ")));
