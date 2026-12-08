@@ -40,7 +40,7 @@ label.check { color: var(--text-primary); }
 label.file { position: relative; background: #2b2b2b; border: 1px solid var(--line); border-radius: var(--radius); padding: 4px 10px; color: var(--text-primary); cursor: pointer; }
 label.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 
-.top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 20px; padding: 8px 18px; background: rgba(25, 25, 25, 0.92); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+.top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 20px; padding: 8px 18px; background: rgba(25, 25, 25, 0.97); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
 .brand { margin: 0; font: inherit; }
 .brand b { font-size: 18px; letter-spacing: .12em; }
 .tabs { display: flex; gap: 4px; }
@@ -311,7 +311,7 @@ textarea { font: inherit; color: inherit; background: var(--surface-2); border: 
 .sim-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 #sim-results { display: flex; flex-direction: column; gap: 12px; }
 .sim-cards { display: flex; flex-wrap: wrap; gap: 10px; }
-.sim-cards > .sim-card { flex: 1 1 260px; max-width: 520px; }
+.sim-cards > .sim-card { flex: 1 1 215px; max-width: 520px; }
 .sim-meta { flex-basis: 100%; margin: 0; }
 .sim-card { background: rgba(25, 25, 25, 0.9); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .sim-card.base { border-style: dashed; }
@@ -504,6 +504,11 @@ button.link { background: none; border: 0; padding: 0; }
 .rp-events tr.now td:first-child { box-shadow: inset 3px 0 0 var(--text-primary); }
 @media (max-width: 900px) {
   .rp-stage.two { grid-template-columns: minmax(0, 560px); }
-  .rp-bar { position: sticky; bottom: 0; z-index: 4; padding: 8px 0; background: #191919; } /* two maps are higher than a phone */
+  .rp-bar { position: sticky; top: 0; z-index: 4; padding: 8px 0; background: #191919; } /* two maps are higher than a phone */
 }
 .rp-score { margin: 0 0 6px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.sim-views { margin: 12px 0; flex-wrap: wrap; }
+.sim-views button { padding: 7px 14px; }
+#sim-results .sim-two { margin-top: 0; }
+#sim-replay > .row { margin-bottom: 8px; }
+#sim-cards .sim-meta { margin: 0; }

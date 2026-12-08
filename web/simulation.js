@@ -1,6 +1,6 @@
 // Step 4: the plans of step 3 in the Monte-Carlo model, side by side.
 import { A, showError } from "./core.js";
-import { $, esc, keepFocus } from "./dom.js";
+import { $, esc, keepFocus, local } from "./dom.js";
 import { t } from "./i18n.js";
 import { initReplay, renderReplay } from "./replay.js";
 import { cloneScenario, generateFromData, inputs, MAX_SIM, scenarios, texts, updateLibrary, valueLabel } from "./scenarios.js";
@@ -256,7 +256,36 @@ export function simulationReport() {
   return { head: ["", t("sim_win_est"), t("sim_vs_base"), t("sim_m_gold15"), t("sim_m_dragons"), t("sim_m_baron")], rows, meta: t("sim_meta", { runs: out.runs, seed: out.seed, ms: out.ms.toFixed(0) }) };
 }
 
+// ------------------------------------------------------------------ one part of the results at a time
+
+const VIEWS = ["watch", "gold", "why", "table"];
+const VIEW_KEY = "argus.sim.view";
+function showView(view) {
+  for (const v of VIEWS) {
+    const on = v === view, b = $(`sim-tab-${v}`);
+    $(`sim-view-${v}`).hidden = !on;
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-selected", String(on));
+    b.tabIndex = on ? 0 : -1;
+  }
+  local.set(VIEW_KEY, view);
+}
+
 export function initSimulation() {
+  const saved = local.get(VIEW_KEY);
+  showView(VIEWS.includes(saved) ? saved : "watch");
+  $("sim-views").onclick = (e) => {
+    const b = e.target.closest("[data-view]");
+    if (b) showView(b.dataset.view);
+  };
+  $("sim-views").onkeydown = (e) => {
+    const i = VIEWS.indexOf(e.target.dataset.view), to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: VIEWS.length - 1 }[e.key];
+    if (i < 0 || to === undefined) return;
+    e.preventDefault();
+    const view = VIEWS[(to + VIEWS.length) % VIEWS.length];
+    showView(view);
+    $(`sim-tab-${view}`).focus();
+  };
   initReplay();
   $("sim-run").onclick = runSimulation;
   $("sim-empty").onclick = (e) => {

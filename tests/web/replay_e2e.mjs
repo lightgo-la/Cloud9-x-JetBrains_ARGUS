@@ -36,6 +36,24 @@ try {
   const times = await ev(`[...document.querySelectorAll("#rp-events tbody tr")].map(r => r.cells[0].textContent)`);
   check("the table lists the events in order", times.length >= 12 && times.includes("6:00") && times.at(-1) === "35:00", times.join(" "));
 
+  // ---- found at first sight
+  await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
+  await ev(`(document.getElementById("intro-close").click(), window.scrollTo(0, 0), true)`);
+  check("Play is on the first screen of a laptop, above the maps", await ev(`(() => { const p = document.getElementById("rp-play").getBoundingClientRect(), m = document.getElementById("rp-map-0").getBoundingClientRect(); return p.bottom < innerHeight && p.bottom <= m.top })()`), await ev(`String(Math.round(document.getElementById("rp-play").getBoundingClientRect().bottom))`));
+  check("the results fit into two and a half screens", (await ev(`document.documentElement.scrollHeight`)) < 2.6 * 768 + 600, String(await ev(`document.documentElement.scrollHeight`)));
+  const view = () => ev(`["watch", "gold", "why", "table"].filter(v => document.getElementById("sim-view-" + v).getClientRects().length > 0).join()`);
+  check("one part of the results at a time", (await view()) === "watch");
+  await ev(`(document.getElementById("sim-tab-watch").focus(), document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })), true)`);
+  check("arrow keys go to the next part", (await view()) === "gold" && (await ev(`document.activeElement.id === "sim-tab-gold" && document.activeElement.getAttribute("aria-selected") === "true"`)));
+  await click("#sim-tab-why");
+  check("a suggestion can be tried from there", (await view()) === "why" && (await ev(`document.querySelectorAll("#sim-tuning .tune").length`)) === 3);
+  await click("#sim-tab-watch");
+  check("a game that ends the same way says so and offers another", (await ev(`${R}.show.plan.win === ${R}.show.default.win && document.getElementById("rp-same").getClientRects().length > 0`)) && /only this plan wins/.test(await text("#rp-differ")));
+  await click("#rp-differ");
+  check("... which shows the difference", (await ev(`${R}.show.plan.win && !${R}.show.default.win && document.getElementById("rp-same").hidden && document.querySelector("#rp-which .on").dataset.which === "only_plan"`)));
+  check("how many games of each kind there are", await ev(`(() => { const s = ${R}.show, n = (w) => Number(document.querySelector('#rp-which [data-which="' + w + '"] span').textContent.replace(/\\D/g, "")); return n("won") === s.won && n("lost") === s.games - s.won && n("only_plan") === s.only_plan && n("only_default") === s.only_default })()`), await text("#rp-which"));
+  await click("#rp-which [data-which=typical]");
+
   // ---- jumping
   await jump(0);
   const start = await picture(0);
@@ -116,12 +134,12 @@ try {
 
   // ---- which game
   for (const [which, want] of [["won", [true, null]], ["lost", [false, null]], ["only_plan", [true, false]], ["only_default", [false, true]]]) {
-    await choose("rp-which", which);
+    await click(`#rp-which [data-which=${which}]`);
     const got = await ev(`${R}.show && [${R}.show.plan.win, ${R}.show.default.win]`);
     check(`game: ${which}`, got && got[0] === want[0] && (want[1] === null || got[1] === want[1]) && (await ev(`${R}.time`)) === 0, JSON.stringify(got));
   }
   check("rows that end differently are marked", (await ev(`document.querySelectorAll("#rp-events tr.differs").length`)) >= 1);
-  await choose("rp-which", "typical");
+  await click("#rp-which [data-which=typical]");
   const games = [];
   for (const id of await ev(`[...document.getElementById("rp-plan").options].map(o => o.value)`)) {
     await choose("rp-plan", id);

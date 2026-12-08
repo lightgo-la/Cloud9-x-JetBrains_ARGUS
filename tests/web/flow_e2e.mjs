@@ -77,6 +77,7 @@ try {
   check("result cards: 2 plans + baseline", (await ev(`document.querySelectorAll(".sim-card").length`)) === 3);
   check("win estimates are percentages", await ev(`[...document.querySelectorAll(".sim-card .big")].every(e => /^\\d{1,3}\\.\\d%$/.test(e.textContent))`));
   check("gold chart drawn with bands and lines", await ev(`document.querySelectorAll("#sim-chart polygon").length === 1 && document.querySelectorAll("#sim-chart polyline").length === 6`));
+  await ev(`(document.getElementById("sim-tab-gold").click(), true)`);
   await ev(`(() => { const h = document.querySelector("#sim-chart .hit"); const r = h.getBoundingClientRect(); h.dispatchEvent(new MouseEvent("mousemove", { clientX: r.left + r.width / 2, clientY: r.top + 20, bubbles: true })); return true })()`);
   check("chart crosshair tooltip lists every series", await ev(`!document.querySelector("#sim-chart .tooltip").hidden && document.querySelectorAll("#sim-chart .tooltip div").length === 3`));
   check("phase bars and tuning rendered", await ev(`document.querySelectorAll(".pb-row").length === 5 && document.querySelectorAll(".tune").length === 2`));

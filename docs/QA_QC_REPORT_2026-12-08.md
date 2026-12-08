@@ -130,3 +130,8 @@ river, place wards and go home. `argus-qa scene` holds 60 drawn games against 22
 
 Target: within 40 % of the real figure, or 5 points for shares. Professionals are inside the drawn walls in 0.92 % of 222 games' recorded positions (target: below 2 %).
 The figures describe the drawing; nothing the app calculates depends on them.
+
+### Other browsers
+
+`tests/web/other_browsers.mjs` goes through the main path (demo, all four steps, watching a game, chart, language, report, files, reload, phone) in Firefox 159 and WebKit 27.2
+(the engine of Safari) on Windows: 22 checks each, all passed, with the same draft and win estimates as in Edge. A real Safari on a Mac or iPhone was not tested.

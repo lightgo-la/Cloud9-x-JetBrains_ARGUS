@@ -58,7 +58,7 @@ export function keepFocus(box, render) {
   const a = document.activeElement;
   if (!a || a === box || !box.contains(a)) return render();
   const name = (e) => {
-    const data = [...e.attributes].filter((x) => /^data-(id|act|field|role|value|apply|fill)$/.test(x.name)).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join("");
+    const data = [...e.attributes].filter((x) => /^data-(id|act|field|role|value|apply|fill|which)$/.test(x.name)).map((x) => `[${x.name}="${CSS.escape(x.value)}"]`).join("");
     return e.id ? `#${CSS.escape(e.id)}` : data && e.tagName.toLowerCase() + data;
   };
   const card = a.parentElement?.closest("[data-id]");
