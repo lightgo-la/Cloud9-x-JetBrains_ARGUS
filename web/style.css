@@ -164,8 +164,12 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* Which champions a team has played */
 .played { display: grid; grid-template-columns: 96px 1fr; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
 .played:last-child { border-bottom: 0; }
+.played.former .list, .played.former .often { color: var(--text-secondary); }
+.won { color: var(--good); }
+.lost { color: var(--red); }
 .played .role .muted { display: block; font-size: 12px; overflow-wrap: anywhere; }
-.played .list { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--text-secondary); }
+.played .role { word-break: keep-all; }
+.played .list { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 2px 12px; color: var(--text-secondary); }
 .played .often { color: var(--text-primary); }
 .played .gone { color: var(--text-secondary); opacity: .7; }
 .played-box { margin-top: 12px; }

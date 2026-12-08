@@ -124,7 +124,7 @@ export function demoDraft() {
 
 /** How often both teams have played a champion in the loaded games, in words; empty if neither has. */
 function playedBy(id) {
-  const list = ["them", "us"].map((who) => [who, gamesWith(S.draft.played[who].pool, id), S.draft.played[who].games]).filter(([, n]) => n).map(([who, n, of]) => t(`pl_by_${who}`, { n, of }));
+  const list = ["them", "us"].map((who) => [who, gamesWith(S.draft.played[who], id)]).filter(([, n]) => n.all).map(([who, n]) => t(`pl_by_${who}`, { n: n.all, of: S.draft.played[who].games }) + (n.now < n.all ? ` (${t("pl_now", { n: n.now })})` : ""));
   return list.length ? t("pl_by", { list: list.join(" · ") }) : "";
 }
 
@@ -136,7 +136,7 @@ function renderPlayed() {
     const p = d.played[who], team = d[`${who}_team`];
     $(`d-played-${who}`).hidden = !p.games;
     $(`d-played-${who}-title`).textContent = t("pl_title", { team: team ?? t(who), n: p.games });
-    $(`d-played-${who}-list`).innerHTML = playedHtml(p.pool, p.roster, new Set([...taken, ...d.locked[who]]));
+    $(`d-played-${who}-list`).innerHTML = playedHtml(p, new Set([...taken, ...d.locked[who]]));
   }
 }
 
@@ -173,7 +173,7 @@ export function renderDraft() {
   renderRecs();
   renderComp("blue");
   renderComp("red");
-  $("d-adj").innerHTML = d.adjustments.length ? d.adjustments.map((a) => `<div class="note info">${esc(adjText(a))}</div>`).join("") : `<span class="muted">${t("adj_none")}</span>`;
+  $("d-adj").innerHTML = d.adjustments.length ? d.adjustments.map((a) => `<div class="note info">${esc(adjText(a))}</div>`).join("") : `<span class="muted">${t(d.link && d.played.them.games ? "adj_average" : "adj_none")}</span>`;
 }
 
 export function renderPool() {
@@ -202,7 +202,7 @@ export function renderPool() {
     }
     if (rank.has(c.id)) cls += " rec";
     const name = champText(c.id);
-    const used = ["them", "us"].map((who) => [who, gamesWith(d.played[who].pool, c.id)]).filter(([, n]) => n).map(([who, n]) => `<span class="${who}">${n}</span>`);
+    const used = ["them", "us"].map((who) => [who, gamesWith(d.played[who], c.id).all]).filter(([, n]) => n).map(([who, n]) => `<span class="${who}">${n}</span>`);
     return `<button class="${cls}"${/ off/.test(cls) ? ' aria-disabled="true"' : ""} data-id="${c.id}" data-rank="${rank.get(c.id) ?? ""}" title="${esc([name, why, playedBy(c.id)].filter(Boolean).join(" — "))}">
       ${esc(name)}<div class="roles used-${used.length}">${c.roles.map((r) => t(r)).join(" · ")}</div><span class="why">${esc(why)}</span>${used.length ? `<span class="used" aria-hidden="true">${used.join("")}</span>` : ""}</button>`;
   }).join("") || `<p class="muted">${esc(t("search_none"))}</p>`;

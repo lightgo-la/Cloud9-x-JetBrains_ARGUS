@@ -2,7 +2,7 @@
 import { $, A, adjText, analysedTeam, CLUSTER_HEX, esc, fmt, heatView, MAX_PATHS, mmss, OTHER_HEX, pct, S, segValue, showError, stackBar, timed, tracksView, updatePerf } from "./core.js";
 import { playedHtml } from "./champions.js";
 import { t } from "./i18n.js";
-import { Minimap, RAMP_BLUE, RAMP_ORANGE } from "./map.js";
+import { campText, Minimap, RAMP_BLUE, RAMP_ORANGE } from "./map.js";
 
 export let map;
 export function initMap() {
@@ -33,7 +33,7 @@ export function renderMacro() {
   drawMap();
   renderInsights();
   renderClusters();
-  $("m-played").innerHTML = playedHtml(S.profile.champion_pool, S.profile.roster);
+  $("m-played").innerHTML = playedHtml({ pool: S.profile.champion_pool, roster: S.profile.roster });
   renderFormation();
   renderLanes();
   renderTable();
@@ -84,7 +84,7 @@ function drawMap() {
   if (S.layer === "paths") {
     const tracks = visibleTracks();
     map.render({ tracks });
-    legend = tracks.filter((x) => x.strong).map((x) => `<span><i style="background:${x.color}"></i>${esc(t(`${x.side}_side`))}: ${esc(x.label)} ×${x.count}</span>`).join("");
+    legend = tracks.filter((x) => x.strong).map((x) => `<span><i style="background:${x.color}"></i>${esc(t(`${x.side}_side`))}: ${esc(campText(x.label))} ×${x.count}</span>`).join("");
     legend += `<span class="muted">${esc(t("map_marks"))}</span>`;
     if (S.hoverCluster < 0 && tracks.some((x) => x.kind === "cluster" && !x.strong)) legend += `<span class="muted">${esc(t("map_faint"))}</span>`;
   } else {
@@ -155,7 +155,7 @@ function renderClusters() {
   $("m-clusters").innerHTML = cl.map((c, i) => `
     <div class="cluster" data-i="${i}" tabindex="0">
       <i style="background:${clusterHex(i)}"></i>
-      <div>${esc(c.signature)}<div class="meta"><span class="dot ${c.side}"></span>${esc(t(c.side + "_side"))}${c.start_half ? " · " + esc(t(c.start_half + "side")) : ""}</div></div>
+      <div>${esc(campText(c.signature))}<div class="meta"><span class="dot ${c.side}"></span>${esc(t(c.side + "_side"))}${c.start_half ? " · " + esc(t(c.start_half + "side")) : ""}</div></div>
       <div class="num">${c.count}× <span class="muted">${pct(c.share)}</span></div>
     </div>`).join("");
   $("m-clusters").querySelectorAll(".cluster").forEach((el) => {
@@ -187,23 +187,48 @@ function renderLanes() {
     <div class="small muted" style="margin-top:8px">${t("mid_window")}</div>${stackBar(parts(l.adc_mid_game))}`;
 }
 
+/** When a game was, as the reader's clock has it; its id if the file has no date. */
+function gameText(g) {
+  const at = new Date(g.date);
+  if (!g.date || isNaN(at)) return g.match_id;
+  const day = g.date.includes("T") ? `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}` : g.date;
+  const set = /-G(\d+)$/.exec(g.match_id);
+  return set ? `${day} · ${t("set_n", { n: set[1] })}` : day;
+}
+
+/** The games of a team, the newest first, for the table on the page and in the report: plain texts. `result` is null if no file has one. */
+export function gameRows(j) {
+  const results = j.per_game.some((g) => g.won != null);
+  return [...j.per_game].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)).map((g) => ({
+    id: g.match_id, side: g.side, game: gameText(g), opponent: g.opponent, won: g.won,
+    result: results ? (g.won == null ? "—" : t(g.won ? "won" : "lost")) : null,
+    start: g.start_half ? t(`${g.start_half}side`) : t("none"),
+    camps: g.camps.length ? campText(g.camps.slice(0, 3).join(" › ")) : t("none"),
+    invaded: j.low_resolution ? "—" : t(g.invaded ? "yes" : "no"),
+    gank: j.low_resolution ? "—" : g.first_lane ? `${t(`lane_${g.first_lane}`)} ${mmss(g.first_lane_ms / 1000)}` : t("none"),
+  }));
+}
+
 function renderTable() {
-  const low = S.profile.jungle.low_resolution;
-  const rows = S.profile.jungle.per_game.map((g) => `<tr>
-    <td>${esc(g.match_id)}</td><td><span class="dot ${g.side}"></span>${esc(t(g.side))}</td>
-    <td>${g.start_half ? esc(t(g.start_half + "side")) : t("none")}</td>
-    <td>${esc(g.camps.slice(0, 3).join(" › ") || t("none"))}</td>
-    <td>${low ? "—" : g.invaded ? t("yes") : t("no")}</td>
-    <td>${low ? "—" : g.first_lane ? `${esc(t("lane_" + g.first_lane))} ${mmss(g.first_lane_ms / 1000)}` : t("none")}</td></tr>`).join("");
-  $("m-table").innerHTML = `<table><thead><tr><th>${t("game")}</th><th>${t("side_filter")}</th><th>${t("start")}</th><th>${t("first3")}</th><th>${t("invade")}</th><th>${t("first_gank")}</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const list = gameRows(S.profile.jungle), results = list.some((g) => g.result != null);
+  const rows = list.map((g) => `<tr>
+    <td title="${esc(g.id)}">${esc(g.game)}</td><td>${esc(g.opponent)}</td>${results ? `<td class="${g.won == null ? "" : g.won ? "won" : "lost"}">${esc(g.result)}</td>` : ""}<td><span class="dot ${g.side}"></span>${esc(t(g.side))}</td>
+    <td>${esc(g.start)}</td><td>${esc(g.camps)}</td><td>${esc(g.invaded)}</td><td>${esc(g.gank)}</td></tr>`).join("");
+  $("m-table").innerHTML = `<table><thead><tr><th>${t("game")}</th><th>${t("opp")}</th>${results ? `<th>${t("result")}</th>` : ""}<th>${t("side_filter")}</th><th>${t("start")}</th><th>${t("first3")}</th><th>${t("invade")}</th><th>${t("first_gank")}</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function renderImplications() {
   try {
     const r = JSON.parse(A.adjustments(S.team));
-    const list = r.adjustments.length ? r.adjustments.map((a) => `<div class="note info">${esc(adjText(a))}</div>`).join("") : `<div class="muted small">${t("adj_none")}</div>`;
+    const list = r.adjustments.length ? r.adjustments.map((a) => `<div class="note info">${esc(adjText(a))}</div>`).join("") : `<div class="muted small">${t("adj_average")}</div>`;
     $("m-implications").innerHTML = list + `<button id="m-to-draft" class="primary" style="margin-top:8px">${esc(t("to_draft", { team: S.team }))}</button>`;
   } catch (e) { showError(e); }
+}
+
+function trackText(tr) {
+  if (tr.kind === "cluster") return campText(tr.label);
+  const g = gameRows(S.profile.jungle).find((x) => x.id === tr.label);
+  return g ? `${g.game}, ${g.opponent}` : tr.label;
 }
 
 export function onMapHover(ev) {
@@ -225,7 +250,7 @@ export function onMapHover(ev) {
         if (d < bd) { bd = d; best = { tr, sec: (k / 2) * S.trackIndex.step_s }; }
       }
     }
-    if (best) text = `${t("tt_track", { label: best.tr.label, n: best.tr.count })} · ${mmss(best.sec)}`;
+    if (best) text = `${t("tt_track", { label: trackText(best.tr), n: best.tr.count })} · ${mmss(best.sec)}`;
   }
   if (!text) { tip.hidden = true; return; }
   tip.hidden = false;

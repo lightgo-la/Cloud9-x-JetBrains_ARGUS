@@ -77,20 +77,36 @@ export function withKoreanNames(context) {
 
 // ---------------------------------------------------------------- what a team has played
 
-/** In how many games a team has played a champion, in any role. `pool` as in the profile: `{ champ, champion, role, games }`. */
-export const gamesWith = (pool, id) => pool.reduce((n, c) => n + (c.champ === id ? c.games : 0), 0);
+/**
+ * In how many games a team has played a champion, in any role: `{ all, now }`, the second by players of its last games.
+ * `h`: `pool` with `{ champ, champion, role, player, games }` and `roster` with `{ player, role, games, recent }`.
+ */
+export function gamesWith(h, id) {
+  const former = new Set(h.roster.filter((p) => !p.recent).map((p) => p.player));
+  const of = h.pool.filter((c) => c.champ === id);
+  const sum = (list) => list.reduce((n, c) => n + c.games, 0);
+  return { all: sum(of), now: sum(of.filter((c) => !former.has(c.player))) };
+}
 
-export const playedText = (c) => `${c.champ == null ? c.champion : champText(c.champ)} ${c.games}`;
+const playedText = (c) => `${c.champ == null ? c.champion : champText(c.champ)} ${c.games}`;
 
-/** One line per role: the player, and the champions with the number of games. `gone`: ids that are no longer available. */
-export function playedHtml(pool, roster, gone = new Set()) {
-  return ROLES.map((role) => {
-    const who = (roster ?? []).filter((p) => p.role === role);
-    const names = who.map((p) => (who.length > 1 ? `${p.player} ${p.games}` : p.player)).join(", ");
-    const champs = pool.filter((c) => c.role === role).map((c) => {
+/** `[role, player, note, champions]` for every player, by role, present players first. */
+export function playedRows(h) {
+  return ROLES.flatMap((role) => h.roster.filter((p) => p.role === role).map((p, i, all) => ({
+    role, player: p.player, recent: p.recent, first: i === 0,
+    note: [all.length > 1 ? t("games_n", { n: p.games }) : "", p.recent ? "" : t("pl_former")].filter(Boolean).join(" · "),
+    champions: h.pool.filter((c) => c.role === role && c.player === p.player),
+  })));
+}
+export const playedReport = (h) => playedRows(h).map((r) => [t(r.role), [r.player, r.note].filter(Boolean).join(" · "), r.champions.map(playedText).join(", ")]);
+
+/** A line per player: the champions with the number of games. `gone`: ids that are no longer available. */
+export function playedHtml(h, gone = new Set()) {
+  return playedRows(h).map((r) => {
+    const champs = r.champions.map((c) => {
       const off = gone.has(c.champ);
       return `<span class="${c.games > 1 ? "often" : ""}${off ? " gone" : ""}"${off ? ` title="${esc(t("pl_gone"))}"` : ""}>${off ? "<s>" : ""}${esc(playedText(c))}${off ? "</s>" : ""}</span>`;
     }).join(" ");
-    return `<div class="played"><div class="role">${esc(t(role))}${names ? `<span class="muted">${esc(names)}</span>` : ""}</div><div class="list">${champs || "—"}</div></div>`;
+    return `<div class="played${r.recent ? "" : " former"}${r.first ? " first" : ""}"><div class="role">${r.first ? esc(t(r.role)) : ""}<span class="muted">${esc(r.player)}${r.note ? `<br>${esc(r.note)}` : ""}</span></div><div class="list">${champs}</div></div>`;
   }).join("");
 }

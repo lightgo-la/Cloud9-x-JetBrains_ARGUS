@@ -162,6 +162,17 @@ Not checked: the programs for macOS and Linux outside the workflow. The programs
   picks from this history; now each recommendation says how often both teams played it, and what is banned, picked or locked is struck out. Both steps read the same list
   (tested), which adds up to the number of games in every role. A champion that Riot and GRID spell differently is counted once.
 * **Korean names:** all 173 champions have the name of Riot's Data Dragon 16.23.1. The search finds both languages, first consonants and half-typed syllables. The AI gets the
-  English names as before, with the Korean ones beside them when it answers in Korean; its answers were not checked, for lack of an API key. Camps and objectives on the map are still in English.
+  English names as before, with the Korean ones beside them when it answers in Korean; its answers were not checked, for lack of an API key.
 
-Rust 113, Node 89 and browser 405 checks pass.
+### Former players, games with a name, and what was not built
+
+* **Former players:** of 54 team seasons with 20 or more games, 18 had somebody in the last 20 games who was not in the last one. The lists are now by player, and who missed the last five
+  games is marked. The recommendations still count the whole team's history: replayed with 1,387 professional drafts (only earlier games known), counting present players alone
+  found the champion among our ten as often (picks 61.0 % both, bans 65.8 and 65.9 %).
+* **Games:** the per-game table and the report show date, opponent and result instead of an id. Riot's files now give date and winner, too.
+* **Korean:** camps and objectives on the maps, in the paths and in the tables. A team is at most "more than 99 %" of the others, also in the evidence of a plan.
+* **Not built: habits in wins against losses.** With the games of 36 teams in two halves, the difference between a team's wins and losses in one half says little about the other
+  (correlation 0.09 to 0.28 in seven of eight traits, 0.43 in the side lanes).
+* **Not built: ban habits in the recommendations.** The champions professionals fight over contain 64.7 % of 13,050 bans among the first ten; with the team's own earlier bans it is 66.5 %.
+
+Rust 115, Node 90 and browser 409 checks pass.

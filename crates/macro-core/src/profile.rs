@@ -52,8 +52,12 @@ pub struct Tendency {
 pub struct ChampionUse {
     pub champion: String,
     pub role: Role,
+    pub player: String,
     pub games: usize,
 }
+
+/// Somebody who has missed this many games in a row is shown as a former player.
+pub const RECENT_GAMES: usize = 5;
 
 /// Who has played a role, and in how many of the games.
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -61,6 +65,8 @@ pub struct PlayerUse {
     pub player: String,
     pub role: Role,
     pub games: usize,
+    /// In one of the team's last games (`RECENT_GAMES`), in any role.
+    pub recent: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -75,7 +81,7 @@ pub struct TeamProfile {
     pub dragon_vision: VisionReport,
     pub tendency: Tendency,
     pub champion_pool: Vec<ChampionUse>,
-    /// By role, the usual player first.
+    /// By role, present players first.
     pub roster: Vec<PlayerUse>,
     /// Season(s) the team is compared with, e.g. `2026` or `2025/2026`; `None` for games of unknown patches (synthetic ones).
     pub league_season: Option<String>,
@@ -198,23 +204,28 @@ pub fn team_profile(matches: &[MatchTimeline], team: &str) -> Option<TeamProfile
         ganks_reliable,
     };
 
+    // Who plays at present? Without dates nobody can tell, and nobody is called a former player.
+    let dated = games.iter().all(|g| !g.m.info.date.is_empty());
+    let mut newest: Vec<&TeamGame> = games.iter().collect();
+    newest.sort_by(|a, b| b.m.info.date.cmp(&a.m.info.date));
+    newest.truncate(if dated { RECENT_GAMES } else { n });
+    let recent = |player: &str| newest.iter().any(|g| g.m.members(g.side).iter().any(|p| p.player.eq_ignore_ascii_case(player)));
     let mut pool: Vec<ChampionUse> = Vec::new();
     let mut roster: Vec<PlayerUse> = Vec::new();
     for g in &games {
         for p in g.m.members(g.side) {
-            match pool.iter_mut().find(|c| c.champion == p.champion && c.role == p.role) {
+            match pool.iter_mut().find(|c| c.champion == p.champion && c.role == p.role && c.player.eq_ignore_ascii_case(&p.player)) {
                 Some(c) => c.games += 1,
-                None => pool.push(ChampionUse { champion: p.champion.clone(), role: p.role, games: 1 }),
+                None => pool.push(ChampionUse { champion: p.champion.clone(), role: p.role, player: p.player.clone(), games: 1 }),
             }
-            match roster.iter_mut().find(|x| x.player == p.player && x.role == p.role) {
+            match roster.iter_mut().find(|x| x.role == p.role && x.player.eq_ignore_ascii_case(&p.player)) {
                 Some(x) => x.games += 1,
-                None if p.player.is_empty() => {}
-                None => roster.push(PlayerUse { player: p.player.clone(), role: p.role, games: 1 }),
+                None => roster.push(PlayerUse { player: p.player.clone(), role: p.role, games: 1, recent: recent(&p.player) }),
             }
         }
     }
-    pool.sort_by(|a, b| b.games.cmp(&a.games).then(a.role.cmp(&b.role)).then_with(|| a.champion.cmp(&b.champion)));
-    roster.sort_by(|a, b| a.role.cmp(&b.role).then(b.games.cmp(&a.games)).then_with(|| a.player.cmp(&b.player)));
+    pool.sort_by(|a, b| b.games.cmp(&a.games).then(a.role.cmp(&b.role)).then_with(|| a.champion.cmp(&b.champion)).then_with(|| a.player.cmp(&b.player)));
+    roster.sort_by(|a, b| a.role.cmp(&b.role).then(b.recent.cmp(&a.recent)).then(b.games.cmp(&a.games)).then_with(|| a.player.cmp(&b.player)));
 
     Some(TeamProfile {
         team: name,

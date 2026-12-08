@@ -41,6 +41,10 @@ pub const START_CAMP_RADIUS: f32 = 1_300.0;
 #[derive(Serialize, Clone, Debug)]
 pub struct GamePath {
     pub match_id: String,
+    pub opponent: String,
+    /// ISO date (and time); empty if the source has none.
+    pub date: String,
+    pub won: Option<bool>,
     pub side: Side,
     /// Camp labels in clear order; camps of the other team are prefixed `enemy `.
     pub camps: Vec<String>,
@@ -190,6 +194,9 @@ pub fn analyze_game(g: TeamGame) -> GamePath {
 
     GamePath {
         match_id: g.m.match_id.clone(),
+        opponent: g.m.teams[g.side.other().index()].clone(),
+        date: g.m.info.date.clone(),
+        won: g.m.info.winner.map(|w| w == g.side),
         side: g.side,
         camps: seq.iter().map(|&c| label(c, g.side)).collect(),
         start_half,

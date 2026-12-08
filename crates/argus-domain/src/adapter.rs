@@ -383,6 +383,17 @@ struct RiotMatchBare {
     platform_id: Option<String>,
     game_id: Option<RiotGameId>,
     map_id: Option<u32>,
+    game_creation: Option<u64>,
+    #[serde(default)]
+    teams: Vec<RiotTeam>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RiotTeam {
+    team_id: u16,
+    #[serde(default)]
+    win: bool,
 }
 
 #[derive(Deserialize)]
@@ -393,6 +404,33 @@ struct RiotMatchInfo {
     game_version: Option<String>,
     participants: Vec<RiotMatchParticipant>,
     map_id: Option<u32>,
+    /// Milliseconds since 1970.
+    game_creation: Option<u64>,
+    #[serde(default)]
+    teams: Vec<RiotTeam>,
+}
+
+impl RiotMatchInfo {
+    /// Nobody wins a game that was remade.
+    fn winner(&self) -> Option<Side> {
+        match self.teams.iter().filter(|t| t.win).map(|t| t.team_id).collect::<Vec<_>>()[..] {
+            [100] => Some(Side::Blue),
+            [200] => Some(Side::Red),
+            _ => None,
+        }
+    }
+}
+
+/// `2026-08-29T20:06:06Z` from milliseconds since 1970 (days to a date after Howard Hinnant's `civil_from_days`).
+fn iso_time(ms: u64) -> String {
+    let s = ms / 1000;
+    let z = s / 86_400 + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    format!("{:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", yoe + era * 400 + (m <= 2) as u64, s / 3600 % 24, s / 60 % 60, s % 60)
 }
 
 /// Riot's id of Summoner's Rift since 2014; 12 is the Howling Abyss (ARAM), 30 the Arena.
@@ -455,7 +493,7 @@ impl TimelineAdapter for RiotMatchV5Adapter {
         if let Some(m) = b.match_ {
             let bare_id = m.bare.game_id.as_ref().map(|g| g.with_platform(m.bare.platform_id.as_deref()));
             match_id = match_id.or_else(|| m.metadata.and_then(|m| m.match_id)).or(bare_id);
-            let bare = RiotMatchInfo { game_duration: m.bare.game_duration, game_version: m.bare.game_version, participants: m.bare.participants.unwrap_or_default(), map_id: m.bare.map_id };
+            let bare = RiotMatchInfo { game_duration: m.bare.game_duration, game_version: m.bare.game_version, participants: m.bare.participants.unwrap_or_default(), map_id: m.bare.map_id, game_creation: m.bare.game_creation, teams: m.bare.teams };
             info = Some(m.info.unwrap_or(bare));
         }
         match info.as_ref().and_then(|i| i.map_id) {
@@ -522,7 +560,7 @@ impl TimelineAdapter for RiotMatchV5Adapter {
             tracks,
             events: Vec::new(),
             duration: 0,
-            info: MatchInfo { patch: info.as_ref().and_then(|i| i.game_version.clone()).unwrap_or_default(), ..Default::default() },
+            info: info.as_ref().map_or_else(Default::default, |i| MatchInfo { patch: i.game_version.clone().unwrap_or_default(), date: i.game_creation.map(iso_time).unwrap_or_default(), winner: i.winner(), ..Default::default() }),
         };
         // `gameDuration` is seconds since patch 11.20 and milliseconds before it; whole seconds
         // also truncate the end, so Riot's final frame (stamped at game end) wins. Event times are
@@ -757,6 +795,20 @@ mod tests {
         assert!(at(14_340, 0).is_ok());
         assert_eq!(at(12_850, 0).unwrap_err().0, OTHER_MAP);
         assert!(at(8_000, 600_000).is_ok(), "a later part of a game starts anywhere");
+    }
+
+    #[test]
+    fn riot_files_tell_when_a_game_was_and_who_won() {
+        let with = |wrapped, extra: &str| parse_any(&tournament_json(wrapped, "").replacen(r#""gameDuration""#, &format!(r#"{extra}"gameDuration""#), 1)).unwrap().info;
+        for wrapped in [false, true] {
+            let i = with(wrapped, r#""gameCreation":1788033966853,"teams":[{"teamId":100,"win":false},{"teamId":200,"win":true}],"#);
+            assert_eq!((i.date.as_str(), i.winner), ("2026-08-29T20:06:06Z", Some(Side::Red)));
+            let remake = with(wrapped, r#""teams":[{"teamId":100,"win":false},{"teamId":200,"win":false}],"#);
+            assert_eq!((remake.date.as_str(), remake.winner), ("", None));
+        }
+        for (ms, iso) in [(0, "1970-01-01T00:00:00Z"), (951_827_696_000, "2000-02-29T12:34:56Z"), (1_735_689_599_000, "2024-12-31T23:59:59Z"), (1_735_689_600_000, "2025-01-01T00:00:00Z")] {
+            assert_eq!(iso_time(ms), iso);
+        }
     }
 
     #[test]

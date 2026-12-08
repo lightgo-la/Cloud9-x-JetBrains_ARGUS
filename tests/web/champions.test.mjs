@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { champName, champText, champTextOf, findsChampion, playedHtml, setChampions, sortChampions, withKoreanNames } from "../../web/champions.js";
+import { champName, champText, champTextOf, findsChampion, gamesWith, playedHtml, playedReport, setChampions, sortChampions, withKoreanNames } from "../../web/champions.js";
 import { setLang } from "../../web/i18n.js";
+import { campText } from "../../web/map.js";
 
 // The table of the engine, with its keys (`normalize_key` in champions.rs).
 const rows = readFileSync(new URL("../../crates/draft-core/data/champions.csv", import.meta.url), "utf8").split(/\r?\n/).filter((l) => l && !l.startsWith("#")).slice(1);
@@ -47,14 +48,29 @@ test("the AI gets the Korean names of the champions it sees, and only in Korean"
   assert.deepEqual(withKoreanNames(context), { ...context, champion_names_ko: { Gnar: "나르", Vi: "바이" } });
 });
 
-test("what a team has played: by role, with players, the unavailable struck out, everything escaped", () => {
+test("what a team has played: by role and player, former players last, the unavailable struck out, everything escaped", () => {
   setLang("en");
-  const pool = [{ champ: id("Gnar"), champion: "Gnar", role: "top", games: 3 }, { champ: null, champion: "<b>New</b>", role: "top", games: 1 }, { champ: id("Vi"), champion: "Vi", role: "jungle", games: 4 }];
-  const html = playedHtml(pool, [{ player: "<i>A", role: "top", games: 3 }, { player: "B", role: "top", games: 1 }, { player: "C", role: "jungle", games: 4 }], new Set([id("Vi")]));
-  assert.equal(html.split('class="played"').length - 1, 5);
-  assert.match(html, /&lt;i&gt;A 3, B 1/);
-  assert.match(html, /Gnar 3/);
-  assert.match(html, /&lt;b&gt;New&lt;\/b&gt; 1/);
+  const use = (name, role, player, games) => ({ champ: id(name) < 0 ? null : id(name), champion: name, role, player, games });
+  const h = {
+    pool: [use("Gnar", "top", "Old", 5), use("Vi", "jungle", "C", 4), use("Gnar", "top", "<i>A", 3), use("<b>New</b>", "top", "<i>A", 1), use("Gnar", "jungle", "C", 1)],
+    roster: [{ player: "<i>A", role: "top", games: 4, recent: true }, { player: "Old", role: "top", games: 5, recent: false }, { player: "C", role: "jungle", games: 5, recent: true }],
+  };
+  const html = playedHtml(h, new Set([id("Vi")]));
+  assert.equal(html.split('class="played').length - 1, 3);
+  assert.ok(html.indexOf("&lt;i&gt;A") < html.indexOf("Old") && !/<i>|<b>/.test(html));
+  assert.match(html, /former"[^]*Old<br>5 games · not in the last 5 games/);
   assert.match(html, /<s>Vi 4<\/s>/);
   assert.ok(!html.includes("<s>Gnar"));
+  assert.deepEqual(gamesWith(h, id("Gnar")), { all: 9, now: 4 });
+  assert.deepEqual(playedReport(h).map((r) => r[0]), ["Top", "Top", "Jungle"]);
+  assert.deepEqual(playedReport(h)[2], ["Jungle", "C", "Vi 4, Gnar 1"]);
+});
+
+test("camps and objectives in both languages", () => {
+  setLang("en");
+  assert.equal(campText("enemy Raptors › Blue › Scuttle"), "enemy Raptors › Blue › Scuttle");
+  setLang("ko");
+  assert.equal(campText("enemy Raptors › Blue › Scuttle"), "상대 칼날부리 › 블루 › 바위게");
+  const names = [...readFileSync(new URL("../../crates/argus-domain/src/geo.rs", import.meta.url), "utf8").matchAll(/Camp::\w+ => "(\w+)"/g)].map((m) => m[1]);
+  assert.ok(names.length === 7 && [...names, "Dragon", "Baron"].every((n) => /^[가-힣]+$/.test(campText(n))), names.join());
 });

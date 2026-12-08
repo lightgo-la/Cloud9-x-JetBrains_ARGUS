@@ -12,11 +12,15 @@ const LIB = path.join(ROOT, "target/library-e2e");
 rmSync(LIB, { recursive: true, force: true });
 mkdirSync(path.join(LIB, "games"), { recursive: true });
 const samples = path.join(ROOT, "web/samples");
-const games = JSON.parse(readFileSync(path.join(samples, "manifest.json"), "utf8")).files.map((f, i) => {
-  const doc = JSON.parse(readFileSync(path.join(samples, f), "utf8"));
+const files = JSON.parse(readFileSync(path.join(samples, "manifest.json"), "utf8")).files;
+const docs = files.map((f) => JSON.parse(readFileSync(path.join(samples, f), "utf8")));
+// Stormbreak has had a new top laner for its last nine games, at least five of them in the second season.
+const storm = docs.filter((d) => d.teams.some((x) => x.name === "Stormbreak"));
+for (const d of storm.slice(0, -9)) d.players.find((p) => p.role === "top" && p.side === d.teams.find((x) => x.name === "Stormbreak").side).name = "Formerly";
+const games = docs.map((doc, i) => {
   const id = `GRID-${100 + i}-G1`;
   const patch = i % 3 === 0 ? "15.10" : "16.5";
-  Object.assign(doc, { gameId: id, info: { patch, date: `2026-03-${String(i + 1).padStart(2, "0")}T12:00:00Z`, event: "Cup", controlWardsOnly: true } });
+  Object.assign(doc, { gameId: id, info: { patch, date: `2026-03-${String(i + 1).padStart(2, "0")}T12:00:00Z`, event: "Cup", winner: "blue", controlWardsOnly: true } });
   doc.events = doc.events.filter((e) => e.type !== "ward-placed" || e.wardType === "control");
   const text = JSON.stringify(doc);
   writeFileSync(path.join(LIB, "games", `${id}.json`), text);
@@ -68,6 +72,13 @@ try {
   const ai = await call(() => { const c = __argus.assistContext("macro"); return { note: c.data_note, n: c.compared_with_professional_teams?.traits.length }; });
   check("the AI gets the comparison", ai.n === 8 && /GRID/.test(ai.note));
   await shot("library-scout.png");
+  const seen = await call(() => {
+    const p = __argus.S.profile, cells = [...document.querySelectorAll("#m-table tbody tr")].map((r) => [...r.cells].map((c) => c.textContent.trim()));
+    return { cells, head: [...document.querySelectorAll("#m-table th")].map((c) => c.textContent), games: p.games, blue: p.blue_games, former: [...document.querySelectorAll("#m-played .former")].map((e) => e.textContent) };
+  });
+  const days = seen.cells.map((r) => r[0].slice(0, 10));
+  check("the games have a date, an opponent and a result, the newest first", seen.cells.length === seen.games && seen.cells.every((r) => /^2026-03-\d\d · game 1$/.test(r[0]) && teams.some((x) => x.name === r[1]) && r[1] !== "Stormbreak") && seen.cells.filter((r) => r[2] === "Won").length === seen.blue && days.join() === [...days].sort().reverse().join(), JSON.stringify(seen.cells[0]));
+  check("a former player is told apart", seen.former.length === 1 && /Formerly.*not in the last 5 games/.test(seen.former[0]), seen.former.join());
 
   // ---- all seasons together, and a damaged game
   await call(() => { const e = document.getElementById("lib-season"); e.value = ""; e.dispatchEvent(new Event("change")); document.getElementById("lib-load").click(); });
@@ -89,6 +100,12 @@ try {
   const label = await ev(`document.getElementById("d-meta-text").textContent`);
   check("professional priority is named with patch and games", /16\.5/.test(label) && /1,234/.test(label), label);
   check("what professionals fight over comes first", (await names())[0] === "Zed" && /97%/.test(await ev(`document.querySelector("#d-recs li").textContent`)));
+  const mixed = await call(() => {
+    const h = __argus.S.draft.played.them, old = new Set(h.pool.filter((c) => c.player === "Formerly").map((c) => c.champ));
+    const buttons = [...document.querySelectorAll("#d-pool .champ")].filter((b) => old.has(Number(b.dataset.id)));
+    return { n: buttons.length, said: buttons.every((b) => /by present players\)/.test(b.title)), title: buttons[0]?.title };
+  });
+  check("... and what they played is said to be theirs", mixed.n > 0 && mixed.said, mixed.title);
   check("roles from professional play are added", await ev(`JSON.parse(__argus.A.champions()).champions.find((c) => c.name === "Orianna").roles.includes("support")`));
   await ev(`document.getElementById("d-meta").click(); true`);
   check("it can be switched off", (await names())[0] !== "Zed" && !(await ev(`document.querySelector("#d-recs li").textContent.includes("pro drafts")`)));

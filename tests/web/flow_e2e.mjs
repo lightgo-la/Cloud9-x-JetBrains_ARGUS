@@ -71,6 +71,8 @@ try {
   await type("");
   const english = await ev(`(() => { const names = new Set(JSON.parse(window.__argus.A.champions()).champions.map((c) => c.name)); const hit = []; for (const id of ["m-played", "d-blue", "d-red", "d-pool", "d-recs", "d-played-them", "d-comp-blue", "sc-inputs"]) { const w = document.createTreeWalker(document.getElementById(id), NodeFilter.SHOW_TEXT); while (w.nextNode()) for (const p of w.currentNode.textContent.split(/[,:→·]|\d+\.?/)) if (names.has(p.trim())) hit.push(id + ": " + p.trim()); } return hit.join(); })()`);
   check("Korean: no champion is left in English", english === "", english);
+  const camps = await ev(`["m-clusters", "m-table", "map-legend"].map((i) => document.getElementById(i).textContent).join(" ").match(/Wolves|Gromp|Krugs|Raptors|enemy/g)?.join() ?? ""`);
+  check("Korean: camps too", camps === "" && /두꺼비|칼날부리/.test(await ev(`document.getElementById("m-clusters").textContent`)), camps);
   check("the AI still gets English names, and the Korean ones beside them", await ev(`(() => { const c = window.__argus.assistContext("draft"); return c.picks.blue.every((n) => /^[A-Z]/.test(n) && /[가-힣]/.test(c.champion_names_ko[n])) && c.champions_played_in_loaded_games.opponent.pool.length > 5; })()`));
   await shot("flow-2-draft-ko.png");
   await ev(`(document.getElementById("lang").click(), true)`);
