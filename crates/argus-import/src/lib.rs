@@ -89,13 +89,15 @@ impl Importer {
     }
 }
 
+// Not inside `tests`: its path would begin in a folder that does not exist, which only Windows accepts.
+#[cfg(test)]
+#[path = "../../argus-grid/tests/writer/mod.rs"]
+mod writer;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
-
-    #[path = "../../../argus-grid/tests/writer/mod.rs"]
-    mod writer;
 
     #[test]
     fn makes_the_same_library_as_the_command_in_any_order() {
