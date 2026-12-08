@@ -1,5 +1,6 @@
 // The introduction on the first visit, and the demo that fills all four steps with one click.
 import { $, clearError, S, showError } from "./core.js";
+import { local } from "./dom.js";
 import { t } from "./i18n.js";
 
 const SEEN_KEY = "argus.intro";
@@ -20,29 +21,31 @@ export function showIntro(on) {
   render();
 }
 
-async function start() {
+/** Runs the demo and shows step `to`. True if it ran. */
+export async function startDemo(to = "macro") {
   clearError();
   $("intro-demo").disabled = true;
   $("intro-demo").textContent = t("intro_filling");
   // Let the button repaint first: the draft takes a moment and runs on this thread.
   await new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
   try {
-    demo = await fill();
+    demo = await fill(to);
+    if (demo) $("intro").hidden = false; // it now says what to look at
   } catch (e) {
     showError(e);
   }
   $("intro-demo").disabled = false;
   $("intro-demo").textContent = t("intro_demo");
   render();
+  return demo;
 }
 
 /** Called before the engine has loaded, so that a slow line shows something to read. */
 export function initIntro() {
-  let seen = false;
-  try { seen = localStorage.getItem(SEEN_KEY) === "0"; } catch { /* no storage: shown every time */ }
+  const seen = local.get(SEEN_KEY) === "0";
   $("intro-close").onclick = () => {
     showIntro(false);
-    localStorage.setItem(SEEN_KEY, "0");
+    local.set(SEEN_KEY, "0");
   };
   $("intro-open").onclick = () => {
     demo = false;
@@ -50,7 +53,7 @@ export function initIntro() {
     $("intro").scrollIntoView({ block: "center" });
     $("intro-demo").focus({ preventScroll: true });
   };
-  $("intro-demo").onclick = start;
+  $("intro-demo").onclick = () => startDemo();
   showIntro(!seen);
 }
 

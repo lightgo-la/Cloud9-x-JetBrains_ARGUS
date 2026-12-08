@@ -3,8 +3,10 @@ import { $, A, analysedTeam, clearError, matchup, option, refreshChampions, S, s
 import { renderMacro } from "./scout.js";
 import { applyTeams, setDraft } from "./draft.js";
 import { Argus } from "./pkg/argus_wasm.js";
+import { local } from "./dom.js";
 import { t } from "./i18n.js";
-import { renderScenarios, renderSimulation } from "./scenarios.js";
+import { renderScenarios } from "./scenarios.js";
+import { renderSimulation } from "./simulation.js";
 import { clearMatches, saveMatches, storedMatches } from "./store.js";
 import { fetchDraftMeta } from "./library.js";
 import { relabelIntro } from "./intro.js";
@@ -16,6 +18,7 @@ let version = 0; // counts what was loaded, so that late samples do not land in 
  * usable: they would hold up everything else on a slow line. They are dropped if other matches were loaded in the meantime.
  */
 export async function loadSamples({ quick = false } = {}) {
+  const before = version;
   const man = await (await fetch("samples/manifest.json")).json();
   const get = (files) => Promise.all(files.map(async (f) => {
     const r = await fetch(`samples/${f}`);
@@ -24,6 +27,7 @@ export async function loadSamples({ quick = false } = {}) {
   }));
   const first = quick ? man.games_per_pair : man.files.length;
   const texts = await get(man.files.slice(0, first));
+  if (version !== before) return () => Promise.resolve(); // the coach was faster and loaded matches: those count
   const t0 = performance.now();
   A.clear_matches();
   for (const s of texts) A.load_match(s);
@@ -99,14 +103,21 @@ export async function loadFiles(files) {
 /** Games from the library replace everything that is loaded; the chosen teams become the matchup. */
 export async function loadLibraryGames(list, teams) {
   clearError();
+  // On a spare engine first: a damaged game must not leave the loaded ones half replaced.
+  const trial = new Argus();
+  try {
+    for (const m of list) {
+      try { trial.load_match(m.text); } catch (e) { throw new Error(`${m.id}: ${e.message ?? e}`); }
+    }
+  } finally { trial.free(); }
   A.clear_matches();
   const t0 = performance.now();
   for (const m of list) A.load_match(m.text);
   S.parseMs = performance.now() - t0;
   S.synthetic = false;
   S.pending = 0;
-  localStorage.setItem("argus.us", teams.us);
-  localStorage.setItem("argus.them", teams.them);
+  local.set("argus.us", teams.us);
+  local.set("argus.them", teams.them);
   afterDataChange();
   S.unsaved = !(await saveMatches(list, { replace: true }));
   renderDataMenu();
@@ -140,10 +151,10 @@ export async function initDraftMeta() {
     draftMeta = null;
     return;
   }
-  $("d-meta").checked = localStorage.getItem(META_KEY) !== "0";
+  $("d-meta").checked = local.get(META_KEY) !== "0";
   $("d-meta-label").hidden = false;
   $("d-meta").onchange = () => {
-    localStorage.setItem(META_KEY, $("d-meta").checked ? "1" : "0");
+    local.set(META_KEY, $("d-meta").checked ? "1" : "0");
     applyDraftMeta();
   };
   labelDraftMeta();
@@ -182,12 +193,18 @@ export function chooseDemoTeams() {
   $("g-them").value = DEMO_TEAMS.them;
 }
 
+const teamLabel = (x) => `${x.team} · ${t("games_n", { n: x.games })}`;
+/** The team lists after a change of language. */
+export function relabelMatchup() {
+  for (const id of ["g-us", "g-them"]) for (const o of $(id).options) if (o.value) o.textContent = teamLabel(S.teams.find((x) => x.team === o.value));
+}
+
 function fillMatchup(teams) {
-  const saved = { us: localStorage.getItem("argus.us") ?? $("g-us").value, them: localStorage.getItem("argus.them") ?? $("g-them").value };
+  const saved = { us: local.get("argus.us") ?? $("g-us").value, them: local.get("argus.them") ?? $("g-them").value };
   const has = (n) => teams.some((x) => x.team === n);
   const us = has(saved.us) ? saved.us : teams.find((x) => x.team === "Team Azure")?.team ?? teams[0]?.team ?? "";
   const them = has(saved.them) && saved.them !== us ? saved.them : teams.find((x) => x.team !== us && x.team === "Red Lynx")?.team ?? teams.find((x) => x.team !== us)?.team ?? "";
-  const opts = (sel) => option("", "—", !sel) + teams.map((x) => option(x.team, `${x.team} · ${t("games_n", { n: x.games })}`, x.team === sel)).join("");
+  const opts = (sel) => option("", "—", !sel) + teams.map((x) => option(x.team, teamLabel(x), x.team === sel)).join("");
   $("g-us").innerHTML = opts(us);
   $("g-them").innerHTML = opts(them);
   onMatchupChange();
@@ -195,8 +212,8 @@ function fillMatchup(teams) {
 
 export function onMatchupChange() {
   const m = matchup();
-  localStorage.setItem("argus.us", m.us);
-  localStorage.setItem("argus.them", m.them);
+  local.set("argus.us", m.us);
+  local.set("argus.them", m.them);
   S.matchup = { "g-us": m.us, "g-them": m.them };
   S.team = analysedTeam();
   applyTeams();

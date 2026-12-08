@@ -1,6 +1,7 @@
 // ARGUS Assist: the right-hand AI panel. One conversation per analysis tab; every request carries
 // the analysis currently on screen (built by app.js) and streams the answer from /api/assist.
-import { renderMarkdown, escapeHtml as esc } from "./md.js";
+import { $, esc, local, sseEvents } from "./dom.js";
+import { renderMarkdown } from "./md.js";
 import { t, getLang } from "./i18n.js";
 import { EXAMPLES } from "./examples.js";
 
@@ -12,7 +13,6 @@ export const QUICK = {
 };
 const EFFORT_KEY = "argus.assist.effort";
 const OPEN_KEY = "argus.assist.open";
-const $ = (id) => document.getElementById(id);
 export const fmtUsd = (x) => `$${x < 0.1 ? x.toFixed(3) : x.toFixed(2)}`;
 
 /** No ARGUS server answers, as on the public site: nothing can be asked, only the examples shown. */
@@ -30,29 +30,11 @@ function setStatus(next) {
 export const providerName = () => status.provider ?? "AI";
 
 let getContext = () => ({});
+let showsDemo = () => true;
+let fillDemo = async () => {};
 let current = "macro";
 let status = { state: "checking" };
 const conv = Object.fromEntries(Object.keys(QUICK).map((k) => [k, { history: [], busy: false, ctl: null, lastContext: null }]));
-
-// ------------------------------------------------------------------ SSE
-
-async function* sseEvents(res) {
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let cut;
-    while ((cut = buf.indexOf("\n\n")) >= 0) {
-      const chunk = buf.slice(0, cut);
-      buf = buf.slice(cut + 2);
-      const ev = /^event: (\w+)\ndata: (.*)$/s.exec(chunk);
-      if (ev) yield { event: ev[1], data: JSON.parse(ev[2]) };
-    }
-  }
-}
 
 // ------------------------------------------------------------------ rendering
 
@@ -114,7 +96,7 @@ function renderChrome() {
 /** Without a server: the answer written in advance for the demo matchup, marked as such and not part of any conversation. */
 function showExample(tab, key) {
   bubble(tab, "user", esc(t(`qp_${key}`)));
-  const out = bubble(tab, "ai example", `<div class="badge">${esc(t("as_example"))}</div><div class="body">${renderMarkdown(EXAMPLES[key][getLang()])}</div><div class="meta">${esc(t("as_example_note"))}</div>`);
+  const out = bubble(tab, "ai example", `<div class="badge">${esc(t("as_example"))}</div><div class="body">${renderMarkdown(EXAMPLES[key][getLang()])}</div>${showsDemo(tab) ? "" : `<p class="note small" data-demo-off>${esc(t("as_example_off"))} <button type="button" data-fill-demo>${esc(t("as_example_fill"))}</button></p>`}<div class="meta">${esc(t("as_example_note"))}</div>`);
   renderChrome();
   out.previousElementSibling.scrollIntoView({ block: "nearest" });
   $(`assist-msgs-${tab}`).scrollTop = out.previousElementSibling.offsetTop - $(`assist-msgs-${tab}`).offsetTop;
@@ -188,7 +170,7 @@ async function ask(tab, text) {
     const res = await fetch("/api/assist", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ tab, lang: getLang(), effort: localStorage.getItem(EFFORT_KEY) || "medium", context, messages: c.history }),
+      body: JSON.stringify({ tab, lang: getLang(), effort: local.get(EFFORT_KEY) || "medium", context, messages: c.history }),
       signal: c.ctl.signal,
     });
     if (!res.headers.get("content-type")?.startsWith("text/event-stream")) {
@@ -244,6 +226,7 @@ async function ask(tab, text) {
       fail("no_server", { message: e.message });
     }
   } finally {
+    $("assist-live").textContent = t(out.classList.contains("error") ? "as_live_error" : "as_live_done"); // for screen readers: not every word while it streams
     clearInterval(timer);
     if (frame) cancelAnimationFrame(frame);
     c.busy = false;
@@ -267,7 +250,7 @@ export async function refreshStatus() {
 
 export function setOpen(open) {
   document.body.classList.toggle("assist-open", open);
-  localStorage.setItem(OPEN_KEY, open ? "1" : "0");
+  local.set(OPEN_KEY, open ? "1" : "0");
   document.querySelectorAll(".assist-toggle").forEach((b) => b.setAttribute("aria-expanded", String(open)));
   if (open) {
     if (aiOffline()) refreshStatus(); // the server may have been started in the meantime
@@ -283,17 +266,18 @@ export function onTabChange(tab) {
 }
 
 export function relabelAssist() {
-  $("assist-effort").innerHTML = ["low", "medium", "high"].map((e) => `<option value="${e}"${(localStorage.getItem(EFFORT_KEY) || "medium") === e ? " selected" : ""}>${esc(t(`as_effort_${e}`))}</option>`).join("");
+  $("assist-effort").innerHTML = ["low", "medium", "high"].map((e) => `<option value="${e}"${(local.get(EFFORT_KEY) || "medium") === e ? " selected" : ""}>${esc(t(`as_effort_${e}`))}</option>`).join("");
   renderChrome();
 }
 
 export function initAssist(opts) {
-  getContext = opts.getContext;
+  ({ getContext, showsDemo, fillDemo } = opts);
   current = opts.tab ?? "macro";
   document.querySelectorAll(".assist-toggle").forEach((b) => (b.onclick = () => setOpen(!document.body.classList.contains("assist-open"))));
   $("assist-close").onclick = () => setOpen(false);
   $("assist").addEventListener("click", (e) => {
     if (e.target.closest("[data-open-settings]")) document.dispatchEvent(new Event("argus:open-settings"));
+    if (e.target.closest("[data-fill-demo]")) fillDemo(current).then((done) => done && document.querySelectorAll("[data-demo-off]").forEach((x) => x.remove()));
   });
   $("assist-quick").onclick = (e) => {
     const b = e.target.closest("[data-q]");
@@ -320,10 +304,10 @@ export function initAssist(opts) {
     $(`assist-msgs-${current}`).innerHTML = "";
     renderChrome();
   };
-  $("assist-effort").onchange = (e) => localStorage.setItem(EFFORT_KEY, e.target.value);
+  $("assist-effort").onchange = (e) => local.set(EFFORT_KEY, e.target.value);
   relabelAssist();
   refreshStatus();
-  if (localStorage.getItem(OPEN_KEY) === "1") setOpen(true);
+  if (local.get(OPEN_KEY) === "1") setOpen(true);
 }
 
 /** For automated checks. */

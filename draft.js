@@ -1,5 +1,6 @@
 // Step 2, Draft: the Fearless series, champion pool, recommendations and both compositions.
 import { $, A, adjText, champs, clearError, esc, fmt, matchup, pct, S, showError, stackBar } from "./core.js";
+import { keepFocus, local } from "./dom.js";
 import { t } from "./i18n.js";
 import { discardedSeries, keepDiscarded, saveSeries, storedSeries } from "./store.js";
 
@@ -35,17 +36,37 @@ function showSeries(json) {
   $("d-mode").value = d.mode;
   $("d-bo").value = String(d.best_of);
   $("d-side").value = d.us_side;
+  $("d-first").value = d.first === d.us_side ? "us" : "them";
   applyTeams();
 }
 
+/** The side of the map that drafts first. Since 2026 teams choose side and draft order separately. */
+const firstSide = (ourSide, who) => (who === "us" ? ourSide : ourSide === "blue" ? "red" : "blue");
+
+/** New settings of an untouched series count at once; otherwise they wait for "New series". */
+export const settingsChanged = () => inProgress() || newSeries();
+
+export const nextGame = () => A.draft_next_game($("d-next-side").value, firstSide($("d-next-side").value, $("d-next-first").value));
+
 export function newSeries() {
   try {
-    A.series_new($("d-mode").value, Number($("d-bo").value), $("d-side").value);
+    A.series_new($("d-mode").value, Number($("d-bo").value), $("d-side").value, firstSide($("d-side").value, $("d-first").value));
     applyTeams();
   } catch (e) { showError(e); }
 }
 
+let autoTimer = 0;
+const opponentsTurn = () => S.draft.current && !S.draft.current.us && $("d-auto").checked;
+
+/** Takes back the last move. While the opponent is played automatically, back to our own last decision: it would only move again. */
+export function undo() {
+  let state = A.draft_undo();
+  for (let d = JSON.parse(state); $("d-auto").checked && d.can_undo && d.current && !d.current.us; d = JSON.parse(state)) state = A.draft_undo();
+  return state;
+}
+
 export function setDraft(json) {
+  clearTimeout(autoTimer); // a move planned for the draft as it was
   S.draft = JSON.parse(json);
   S.recs = null;
   if (S.saveDraft) saveSeries(A.series_save(), $("d-link").checked);
@@ -57,9 +78,8 @@ export function setDraft(json) {
     } catch (e) { showError(e); }
   }
   renderDraft();
-  const cur = S.draft.current;
-  if (cur && !cur.us && $("d-auto").checked && S.recs?.recs.length) {
-    setTimeout(() => act(() => A.draft_apply(S.recs.recs[0].champ)), 350);
+  if (opponentsTurn() && S.recs?.recs.length) {
+    autoTimer = setTimeout(() => opponentsTurn() && act(() => A.draft_apply(S.recs.recs[0].champ)), 350);
   }
 }
 
@@ -74,7 +94,7 @@ export function restoreSeries() {
     return true;
   } catch (e) {
     console.warn("stored draft skipped:", e);
-    localStorage.setItem("argus.series.unreadable", saved.series); // the next move overwrites the stored one
+    local.set("argus.series.unreadable", saved.series); // the next move overwrites the stored one
     return false;
   }
 }
@@ -89,6 +109,7 @@ export function demoDraft() {
   $("d-mode").value = "hard";
   $("d-bo").value = "3";
   $("d-side").value = "blue";
+  $("d-first").value = "us";
   $("d-link").checked = true;
   $("d-auto").checked = false;
   newSeries();
@@ -162,10 +183,10 @@ export function renderPool() {
       }
     }
     if (rank.has(c.id)) cls += " rec";
-    return `<button class="${cls}" data-id="${c.id}" data-rank="${rank.get(c.id) ?? ""}" title="${esc(c.name)}${why ? " — " + esc(why) : ""}">
+    return `<button class="${cls}"${/ off/.test(cls) ? ' aria-disabled="true"' : ""} data-id="${c.id}" data-rank="${rank.get(c.id) ?? ""}" title="${esc(c.name)}${why ? " — " + esc(why) : ""}">
       ${esc(c.name)}<div class="roles">${c.roles.map((r) => t(r)).join(" · ")}</div><span class="why">${esc(why)}</span></button>`;
   }).join("");
-  $("d-pool").innerHTML = html;
+  keepFocus($("d-pool"), () => ($("d-pool").innerHTML = html));
 }
 
 function topAttrs(c) {
@@ -215,10 +236,10 @@ function renderComp(side) {
   const dmg = c.totals[0] + c.totals[1];
   const ad = dmg ? c.totals[0] / dmg : 0;
   const lv = { 1: "lvl_info", 2: "lvl_warn", 3: "lvl_crit" };
-  const roles = c.roles ? c.roles.map(([r, id]) => `${t(r)}: ${champName(id)}`).join(" · ") : "";
+  const roles = c.roles.map(([r, id]) => `${t(r)}: ${champName(id)}`).join(" · ");
   $(`d-comp-${side}`).className = `panel comp ${side}`;
   $(`d-comp-${side}`).innerHTML = `
-    <h3>${esc(sideName(side))} — ${t("comp")} <span class="muted small">score ${fmt(c.score)}</span></h3>
+    <h3>${esc(sideName(side))} — ${t("comp")} <span class="muted small">${t("comp_score")} ${fmt(c.score)}</span></h3>
     ${dmg ? stackBar([{ label: t("ad"), v: ad, color: "var(--ad)" }, { label: t("ap"), v: 1 - ad, color: "var(--ap)" }]) : ""}
     ${gauge("g_dmg", g.dmg, fmt(dmg, 0))}${gauge("g_tank", g.tank, fmt(c.totals[2], 0))}${gauge("g_cc", g.cc, fmt(c.totals[3], 0))}
     ${gauge("g_clear", g.clear, fmt(c.totals[4], 0))}${gauge("g_side", g.side, fmt(g.side * 5, 1))}${gauge("g_early", g.early, fmt(g.early * 5, 1))}

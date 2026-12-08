@@ -4,7 +4,10 @@ import { aggressionText, invadeText, leagueRows, mainPaths, renderMacro, startTe
 import { champName, warnText } from "./draft.js";
 import { t } from "./i18n.js";
 import { Minimap, RAMP_BLUE } from "./map.js";
-import { scenariosContext, scenariosReport, simulationContext } from "./scenarios.js";
+import { DEMO_PICKS } from "./examples.js";
+import { DEMO_TEAMS } from "./data.js";
+import { scenariosContext, scenariosReport, showsDemoPlans } from "./scenarios.js";
+import { simulationContext } from "./simulation.js";
 import { reportFileName, reportHtml } from "./report.js";
 
 // ---------------------------------------------------------------- AI Assist
@@ -62,7 +65,7 @@ function draftContext() {
   if (!d) throw new Error("no draft loaded");
   const side = (s) => (s === d.us_side ? "us" : "opponent");
   return {
-    series: { game: d.game, best_of: d.best_of, fearless: d.mode, our_side: d.us_side, our_team: d.us_team, opponent_team: d.them_team, scouting_linked: d.link },
+    series: { game: d.game, best_of: d.best_of, fearless: d.mode, first_pick: d.first === d.us_side ? "us" : "opponent", our_side: d.us_side, our_team: d.us_team, opponent_team: d.them_team, scouting_linked: d.link },
     turn: d.current ? { side: d.current.side, team: side(d.current.side), action: d.current.action, step: d.step + 1 } : "draft complete",
     sequence: d.steps.filter((s) => s.done).map((s, i) => ({ step: i + 1, side: s.side, team: side(s.side), action: s.action, champion: s.champ != null ? champName(s.champ) : "(no ban)" })),
     picks: { blue: d.picked.blue.map(champName), red: d.picked.red.map(champName) },
@@ -87,6 +90,16 @@ export function assistContext(tab) {
   if (tab === "scenarios") return scenariosContext();
   if (tab === "simulate") return simulationContext();
   return macroContext();
+}
+
+/** Whether a step shows what the example answers are about: the sample matchup, the demo's draft, its plans and their simulation. */
+export function showsDemo(tab) {
+  const m = matchup();
+  if (!S.synthetic || S.pending || m.us !== DEMO_TEAMS.us || m.them !== DEMO_TEAMS.them) return false;
+  if (tab === "macro") return S.team === m.them;
+  const names = (side) => S.draft.picked[side].map(champName).join(", ");
+  if (S.draft.game !== 1 || names("blue") !== DEMO_PICKS.blue || names("red") !== DEMO_PICKS.red) return false;
+  return tab === "draft" || showsDemoPlans(tab === "simulate");
 }
 
 // ---------------------------------------------------------------- team report

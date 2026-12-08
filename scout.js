@@ -90,7 +90,7 @@ function drawMap() {
     map.render({ heat: heatView(), peak: S.heatInfo.peak, ramp });
     const max = S.layer === "wards" ? `${fmt(S.heatInfo.peak, 2)} ${t("tt_heat_w", { v: "" }).trim()}` : `${fmt(S.heatInfo.peak * 100, 1)}%`;
     legend = `<span>0<span class="ramp" style="background:linear-gradient(90deg,${ramp.join(",")})"></span>${max}</span>`;
-    if (S.layer === "wards") legend += `<span class="muted">${S.heatInfo.windows} windows · ${S.heatInfo.wards} wards</span>`;
+    if (S.layer === "wards") legend += `<span class="muted">${esc(t("map_windows", { n: S.heatInfo.windows, w: S.heatInfo.wards }))}</span>`;
   }
   $("map-legend").innerHTML = legend;
   S.renderMs = performance.now() - t0;
@@ -170,7 +170,7 @@ function renderFormation() {
     { label: t("s14"), v: s.one_four, color: "var(--s2)" },
     { label: t("sgroup"), v: s.grouped, color: "var(--s3)" },
     { label: t("sother"), v: s.other, color: "var(--other)" },
-  ]) + `<div class="muted small" style="margin-top:6px">${s.snapshots} snapshots · spread ${Math.round(s.mean_spread)} · side-lane ${pct(s.side_lane_occupancy)}</div>`;
+  ]) + `<div class="muted small" style="margin-top:6px">${esc(t("formation_meta", { n: s.snapshots, d: Math.round(s.mean_spread), p: pct(s.side_lane_occupancy) }))}</div>`;
 }
 
 function renderLanes() {

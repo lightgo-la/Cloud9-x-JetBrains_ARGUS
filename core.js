@@ -1,11 +1,11 @@
 // Shared by every screen: the Wasm engine, the state of the app, formatting and the chosen matchup.
 import init, { Argus } from "./pkg/argus_wasm.js";
+import { $, esc, mmss } from "./dom.js";
 import { t } from "./i18n.js";
 
-export const $ = (id) => document.getElementById(id);
-export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export { $, esc, mmss };
+
 export const pct = (x) => `${Math.round((x || 0) * 100)}%`;
-export const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 export const fmt = (x, d = 1) => (x ?? 0).toFixed(d);
 export const CLUSTER_HEX = ["#338ced", "#e76624", "#00a888"];
 export const OTHER_HEX = "#6b6b6b";
@@ -78,7 +78,10 @@ export function adjText(a) {
 export const segValue = (id) => $(id).dataset.value;
 export function setSeg(id, value) {
   $(id).dataset.value = value;
-  $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.value === value));
+  $(id).querySelectorAll("button").forEach((b) => {
+    b.classList.toggle("on", b.dataset.value === value);
+    b.setAttribute("aria-pressed", String(b.dataset.value === value));
+  });
 }
 
 export function matchup() {
