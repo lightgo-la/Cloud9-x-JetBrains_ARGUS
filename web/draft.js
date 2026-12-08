@@ -1,5 +1,6 @@
 // Step 2, Draft: the Fearless series, champion pool, recommendations and both compositions.
 import { $, A, adjText, champs, clearError, esc, fmt, matchup, pct, S, showError, stackBar } from "./core.js";
+import { champText, findsChampion, gamesWith, playedHtml, sortChampions } from "./champions.js";
 import { keepFocus, local } from "./dom.js";
 import { t } from "./i18n.js";
 import { discardedSeries, keepDiscarded, saveSeries, storedSeries } from "./store.js";
@@ -121,7 +122,23 @@ export function demoDraft() {
   setDraft(A.draft_state());
 }
 
-export const champName = (id) => champs[id]?.name ?? "?";
+/** How often both teams have played a champion in the loaded games, in words; empty if neither has. */
+function playedBy(id) {
+  const list = ["them", "us"].map((who) => [who, gamesWith(S.draft.played[who].pool, id), S.draft.played[who].games]).filter(([, n]) => n).map(([who, n, of]) => t(`pl_by_${who}`, { n, of }));
+  return list.length ? t("pl_by", { list: list.join(" · ") }) : "";
+}
+
+/** What both teams have played, without what is taken, banned or locked by now: the argument for a ban, and what is left for later. */
+function renderPlayed() {
+  const d = S.draft;
+  const taken = [...d.banned, ...d.picked.blue, ...d.picked.red];
+  for (const who of ["them", "us"]) {
+    const p = d.played[who], team = d[`${who}_team`];
+    $(`d-played-${who}`).hidden = !p.games;
+    $(`d-played-${who}-title`).textContent = t("pl_title", { team: team ?? t(who), n: p.games });
+    $(`d-played-${who}-list`).innerHTML = playedHtml(p.pool, p.roster, new Set([...taken, ...d.locked[who]]));
+  }
+}
 
 function sideName(side) {
   const us = S.draft.us_side === side;
@@ -143,14 +160,15 @@ export function renderDraft() {
   for (const side of ["blue", "red"]) {
     const steps = d.steps.map((s, i) => ({ ...s, i })).filter((s) => s.side === side);
     const slot = (s) => `<div class="slot ${s.action} ${s.done ? "done" : ""} ${s.i === d.step ? "now" : ""}">
-        <span class="lbl">${s.action === "ban" ? "B" : "P"}${s.i + 1}</span><span class="name">${s.champ != null ? esc(champName(s.champ)) : s.done ? "—" : ""}</span></div>`;
+        <span class="lbl">${s.action === "ban" ? "B" : "P"}${s.i + 1}</span><span class="name">${s.champ != null ? esc(champText(s.champ)) : s.done ? "—" : ""}</span></div>`;
     $(`d-${side}`).innerHTML = `<h3>${esc(sideName(side))}</h3>${steps.filter((s) => s.action === "ban").map(slot).join("")}<div style="height:6px"></div>${steps.filter((s) => s.action === "pick").map(slot).join("")}`;
   }
   $("d-undo").disabled = !d.can_undo;
   $("d-skip").disabled = !d.current || d.current.action !== "ban";
   $("d-next").disabled = !d.complete || d.series_over;
   // History.
-  $("d-history").innerHTML = d.games.length ? `<h2>${t("history")}</h2>` + d.games.map((g) => `<div class="history-game"><b>G${g.number}</b> (${t(g.us_side)}) ${t("us")}: ${g.us_picks.map(champName).join(", ")}<br>${t("them")}: ${g.them_picks.map(champName).join(", ")}</div>`).join("") : "";
+  $("d-history").innerHTML = d.games.length ? `<h2>${t("history")}</h2>` + d.games.map((g) => `<div class="history-game"><b>G${g.number}</b> (${t(g.us_side)}) ${t("us")}: ${g.us_picks.map(champText).join(", ")}<br>${t("them")}: ${g.them_picks.map(champText).join(", ")}</div>`).join("") : "";
+  renderPlayed();
   renderPool();
   renderRecs();
   renderComp("blue");
@@ -160,7 +178,7 @@ export function renderDraft() {
 
 export function renderPool() {
   const d = S.draft;
-  const q = $("d-search").value.trim().toLowerCase();
+  const q = $("d-search").value;
   const banned = new Set(d.banned);
   const pBlue = new Set(d.picked.blue), pRed = new Set(d.picked.red);
   const lockUs = new Set(d.locked.us), lockThem = new Set(d.locked.them);
@@ -168,7 +186,7 @@ export function renderPool() {
   const rank = new Map((S.recs?.recs ?? []).map((r, i) => [r.champ, i + 1]));
   const actingUs = d.current?.us;
   const isPick = d.current?.action === "pick";
-  const html = champs.filter((c) => (S.role === "all" || c.roles.includes(S.role)) && (!q || c.name.toLowerCase().includes(q) || c.key.includes(q))).map((c) => {
+  const html = sortChampions(champs.filter((c) => (S.role === "all" || c.roles.includes(S.role)) && findsChampion(c, q))).map((c) => {
     let cls = "champ", why = "";
     if (pBlue.has(c.id)) { cls += " off picked-blue"; why = t("picked"); }
     else if (pRed.has(c.id)) { cls += " off picked-red"; why = t("picked"); }
@@ -183,9 +201,11 @@ export function renderPool() {
       }
     }
     if (rank.has(c.id)) cls += " rec";
-    return `<button class="${cls}"${/ off/.test(cls) ? ' aria-disabled="true"' : ""} data-id="${c.id}" data-rank="${rank.get(c.id) ?? ""}" title="${esc(c.name)}${why ? " — " + esc(why) : ""}">
-      ${esc(c.name)}<div class="roles">${c.roles.map((r) => t(r)).join(" · ")}</div><span class="why">${esc(why)}</span></button>`;
-  }).join("");
+    const name = champText(c.id);
+    const used = ["them", "us"].map((who) => [who, gamesWith(d.played[who].pool, c.id)]).filter(([, n]) => n).map(([who, n]) => `<span class="${who}">${n}</span>`);
+    return `<button class="${cls}"${/ off/.test(cls) ? ' aria-disabled="true"' : ""} data-id="${c.id}" data-rank="${rank.get(c.id) ?? ""}" title="${esc([name, why, playedBy(c.id)].filter(Boolean).join(" — "))}">
+      ${esc(name)}<div class="roles used-${used.length}">${c.roles.map((r) => t(r)).join(" · ")}</div><span class="why">${esc(why)}</span>${used.length ? `<span class="used" aria-hidden="true">${used.join("")}</span>` : ""}</button>`;
+  }).join("") || `<p class="muted">${esc(t("search_none"))}</p>`;
   keepFocus($("d-pool"), () => ($("d-pool").innerHTML = html));
 }
 
@@ -217,11 +237,12 @@ function renderRecs() {
     const v = flat ? x.immediate : x.value;
     const w = hi > lo ? 25 + 75 * ((v - lo) / (hi - lo)) : 100;
     const metric = (flat ? "" : `${t("value")} ${fmt(x.value)} · `) + t(r.is_ban ? "deny" : "gain", { v: `${x.immediate < 0 ? "−" : "+"}${fmt(Math.abs(x.immediate))}` });
-    const reply = x.line.slice(0, 3).map(champName).join(" → ");
+    const reply = x.line.slice(0, 3).map(champText).join(" → ");
     return `<li data-id="${x.champ}" role="button" tabindex="0">
-      <div class="head"><b>${i + 1}. ${esc(c.name)}</b><span class="muted small">${esc(metric)}</span></div>
+      <div class="head"><b>${i + 1}. ${esc(champText(x.champ))}</b><span class="muted small">${esc(metric)}</span></div>
       <div class="bar" style="width:${w}%"></div>
       <div class="sub">${esc(c.roles.map((rr) => t(rr)).join(" · "))}${topAttrs(c) ? " — " + esc(topAttrs(c)) : ""}</div>
+      ${playedBy(x.champ) ? `<div class="sub by">${esc(playedBy(x.champ))}</div>` : ""}
       ${x.presence != null ? `<div class="sub">${esc(t("presence", { p: pct(x.presence) }))}</div>` : ""}
       ${reply ? `<div class="sub">${t("reply")}: ${esc(reply)}</div>` : ""}</li>`;
   }).join("");
@@ -236,7 +257,7 @@ function renderComp(side) {
   const dmg = c.totals[0] + c.totals[1];
   const ad = dmg ? c.totals[0] / dmg : 0;
   const lv = { 1: "lvl_info", 2: "lvl_warn", 3: "lvl_crit" };
-  const roles = c.roles.map(([r, id]) => `${t(r)}: ${champName(id)}`).join(" · ");
+  const roles = c.roles.map(([r, id]) => `${t(r)}: ${champText(id)}`).join(" · ");
   $(`d-comp-${side}`).className = `panel comp ${side}`;
   $(`d-comp-${side}`).innerHTML = `
     <h3>${esc(sideName(side))} — ${t("comp")} <span class="muted small">${t("comp_score")} ${fmt(c.score)}</span></h3>

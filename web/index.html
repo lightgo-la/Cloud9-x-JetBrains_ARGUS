@@ -167,6 +167,8 @@
       <aside class="panel">
         <h2 data-i18n="paths"></h2>
         <div id="m-clusters"></div>
+        <h2 data-i18n="rep_pool"></h2>
+        <div id="m-played"></div>
         <h2 data-i18n="formation"></h2>
         <div id="m-formation"></div>
         <h2 data-i18n="lanes"></h2>
@@ -217,6 +219,8 @@
           <button id="d-next" data-i18n="next_game"></button>
         </div>
         <div id="d-history"></div>
+        <details id="d-played-them" class="played-box" open><summary id="d-played-them-title"></summary><div id="d-played-them-list"></div></details>
+        <details id="d-played-us" class="played-box"><summary id="d-played-us-title"></summary><div id="d-played-us-list"></div></details>
       </div>
 
       <div class="panel pool-panel">
@@ -224,6 +228,7 @@
           <input id="d-search" type="search" data-i18n-ph="search">
           <div id="d-roles" class="chips"></div>
         </div>
+        <p class="pool-key small muted"><span class="them" aria-hidden="true">3</span><span data-i18n="pl_key_them"></span> <span class="us" aria-hidden="true">3</span><span data-i18n="pl_key_us"></span></p>
         <div id="d-pool" class="pool"></div>
       </div>
 

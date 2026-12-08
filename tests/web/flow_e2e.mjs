@@ -47,6 +47,34 @@ try {
   check("draft: board, pool and recommendations visible", (await visible("#d-blue")) && (await visible("#d-pool .champ")) && (await visible("#d-recs li")) && (await noOverflow()));
   await shot("flow-2-draft.png");
 
+  // ---- who plays what, and champion names in Korean
+  const played = await browser.call(() => {
+    const S = window.__argus.S, d = S.draft, gone = new Set([...d.banned, ...d.picked.blue, ...d.picked.red]);
+    const count = (who, id) => d.played[who].pool.filter((c) => c.champ === id).reduce((n, c) => n + c.games, 0);
+    const top = S.recs.recs.map((r) => r.champ).find((id) => count("them", id));
+    return {
+      games: d.played.them.games, struck: document.querySelectorAll("#d-played-them-list s").length, gone: d.played.them.pool.filter((c) => gone.has(c.champ)).length,
+      roles: document.querySelectorAll("#d-played-them-list .played").length, scout: document.querySelectorAll("#m-played .list span").length, pool: S.profile.champion_pool.length,
+      why: top == null ? "" : document.querySelector(`#d-recs li[data-id="${top}"] .by`).textContent, n: count("them", top),
+      badges: [...document.querySelectorAll("#d-pool .champ")].every((b) => (b.querySelector(".used .them")?.textContent ?? "0") === String(count("them", Number(b.dataset.id)))),
+    };
+  });
+  check("scout lists every champion the team has played", played.scout === played.pool && played.pool > 5);
+  check("draft lists them by role and strikes out what is gone", played.roles === 5 && played.struck === played.gone && played.gone > 0, JSON.stringify(played));
+  check("a recommendation says how often the opponent plays it", played.why.includes(`opponent ${played.n} of ${played.games}`), played.why);
+  check("the champion list shows the same numbers", played.badges);
+  const type = (q) => ev(`(() => { const i = document.getElementById("d-search"); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event("input")); return [...document.querySelectorAll("#d-pool .champ")].map((b) => b.firstChild.textContent.trim()).join(); })()`);
+  check("Korean names can be searched on the English page", (await type("리신")) === "Lee Sin");
+  await ev(`(document.getElementById("lang").click(), true)`);
+  check("Korean: the search field is redrawn, by first consonants too", (await type("ㄹㅅㄷㄹ")) === "리산드라" && (await type("lee sin")) === "리 신");
+  check("nothing found is said", (await type("없는 챔피언")) === "" && /없습니다/.test(await ev(`document.getElementById("d-pool").textContent`)));
+  await type("");
+  const english = await ev(`(() => { const names = new Set(JSON.parse(window.__argus.A.champions()).champions.map((c) => c.name)); const hit = []; for (const id of ["m-played", "d-blue", "d-red", "d-pool", "d-recs", "d-played-them", "d-comp-blue", "sc-inputs"]) { const w = document.createTreeWalker(document.getElementById(id), NodeFilter.SHOW_TEXT); while (w.nextNode()) for (const p of w.currentNode.textContent.split(/[,:→·]|\d+\.?/)) if (names.has(p.trim())) hit.push(id + ": " + p.trim()); } return hit.join(); })()`);
+  check("Korean: no champion is left in English", english === "", english);
+  check("the AI still gets English names, and the Korean ones beside them", await ev(`(() => { const c = window.__argus.assistContext("draft"); return c.picks.blue.every((n) => /^[A-Z]/.test(n) && /[가-힣]/.test(c.champion_names_ko[n])) && c.champions_played_in_loaded_games.opponent.pool.length > 5; })()`));
+  await shot("flow-2-draft-ko.png");
+  await ev(`(document.getElementById("lang").click(), true)`);
+
   // ---- step 3: data-driven scenarios
   await tab("scenarios");
   check("scenarios: empty state explains what to do", await ev(`!document.getElementById("sc-empty").hidden && document.getElementById("sc-empty").textContent.length > 20`));

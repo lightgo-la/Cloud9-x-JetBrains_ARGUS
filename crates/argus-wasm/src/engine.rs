@@ -10,8 +10,26 @@ use draft_core::search::{SearchConfig, recommend};
 use draft_core::series::FearlessMode;
 use draft_core::{Action, ChampId, ChampionDb, OpponentTendency, Series, TeamContext};
 use macro_core::heatmap::{CELLS, GRID, objective_vision, position_density};
-use macro_core::{Tendency, team_games, team_profile, teams};
+use macro_core::{PlayerUse, TeamProfile, Tendency, team_games, team_profile, teams};
+use serde::Serialize;
 use serde_json::{Value, json};
+
+/// A champion in the loaded games of a team; `champ` is missing if the table does not know it.
+#[derive(Serialize, Clone, Debug)]
+struct Played {
+    champ: Option<ChampId>,
+    champion: String,
+    role: Role,
+    games: usize,
+}
+
+/// What a team has played in the loaded games.
+#[derive(Serialize, Clone, Debug, Default)]
+struct TeamHistory {
+    games: usize,
+    pool: Vec<Played>,
+    roster: Vec<PlayerUse>,
+}
 
 pub struct Engine {
     matches: Vec<MatchTimeline>,
@@ -22,6 +40,8 @@ pub struct Engine {
     link: bool,
     us_ctx: TeamContext,
     them_ctx: TeamContext,
+    /// Of us and of the opponent.
+    played: [TeamHistory; 2],
     opp_tendency: Option<OpponentTendency>,
     adjustments: Vec<Adjustment>,
     /// Presence of every champion in professional drafts; empty without statistics.
@@ -60,6 +80,7 @@ impl Engine {
             them_team: None,
             link: true,
             us_ctx: TeamContext::default(),
+            played: Default::default(),
             them_ctx: TeamContext::default(),
             opp_tendency: None,
             adjustments: Vec::new(),
@@ -116,7 +137,24 @@ impl Engine {
         p.jungle.per_game.iter_mut().for_each(|g| g.track.clear());
         p.jungle.clusters.iter_mut().for_each(|c| c.track.clear());
         p.dragon_vision.per_game.clear();
-        Ok(serde_json::to_string(&p).unwrap())
+        let mut v = serde_json::to_value(&p).unwrap();
+        v["champion_pool"] = json!(self.pool(&p));
+        Ok(v.to_string())
+    }
+
+    /// The champions of a profile under the names of the table: Riot's files say `MonkeyKing`, GRID's `Wukong`.
+    fn pool(&self, p: &TeamProfile) -> Vec<Played> {
+        let mut out: Vec<Played> = Vec::new();
+        for c in &p.champion_pool {
+            let champ = self.db.lookup(&c.champion);
+            let champion = champ.map_or_else(|| c.champion.clone(), |id| self.db.get(id).name.clone());
+            match out.iter_mut().find(|x| x.champion == champion && x.role == c.role) {
+                Some(x) => x.games += c.games,
+                None => out.push(Played { champ, champion, role: c.role, games: c.games }),
+            }
+        }
+        out.sort_by_key(|c| std::cmp::Reverse(c.games)); // stable: the rest of the order stays
+        out
     }
 
     /// What the map is drawn from: walls, lanes (blue's base to red's) and the buildings of both sides. It never changes.
@@ -393,21 +431,22 @@ impl Engine {
         Ok(json!({"team": p.team, "tendency": opp, "weights": weights, "adjustments": adjustments}).to_string())
     }
 
-    fn comfort_for(&self, team: &Option<String>) -> (Vec<f32>, Option<Tendency>) {
-        let Some(team) = team else { return (Vec::new(), None) };
-        let Some(p) = team_profile(&self.matches, team) else { return (Vec::new(), None) };
+    fn comfort_for(&self, team: &Option<String>) -> (Vec<f32>, Option<Tendency>, TeamHistory) {
+        let Some(p) = team.as_ref().and_then(|team| team_profile(&self.matches, team)) else { return Default::default() };
+        let pool = self.pool(&p);
         let mut comfort = vec![0.0; self.db.len()];
-        for c in &p.champion_pool {
-            if let Some(id) = self.db.lookup(&c.champion) {
+        for c in &pool {
+            if let Some(id) = c.champ {
                 comfort[id as usize] = (comfort[id as usize] + c.games as f32 / 3.0).min(1.0);
             }
         }
-        (comfort, Some(p.tendency))
+        (comfort, Some(p.tendency), TeamHistory { games: p.games, pool, roster: p.roster })
     }
 
     fn refresh_contexts(&mut self) {
-        let (us_comfort, us_t) = self.comfort_for(&self.us_team);
-        let (them_comfort, them_t) = self.comfort_for(&self.them_team);
+        let (us_comfort, us_t, us_played) = self.comfort_for(&self.us_team);
+        let (them_comfort, them_t, them_played) = self.comfort_for(&self.them_team);
+        self.played = [us_played, them_played];
         self.opp_tendency = them_t.as_ref().map(to_opponent);
         let (us_w, adj) = match (&self.opp_tendency, self.link) {
             (Some(t), true) => weights_vs(t),
@@ -481,6 +520,7 @@ impl Engine {
             "picked": {"blue": d.picks(Side::Blue), "red": d.picks(Side::Red)},
             "locked": {"us": lu, "them": lt},
             "lock_info": self.series.lock_info(),
+            "played": {"us": self.played[0], "them": self.played[1]},
             "games": self.series.games,
             "comps": {"blue": self.comp(Side::Blue), "red": self.comp(Side::Red)},
             "opponent_tendency": self.opp_tendency,
@@ -622,6 +662,33 @@ mod tests {
         e.set_teams("Team Azure", "", false);
         let without = names(&e);
         assert_ne!(with_history, without, "opponent history should change the bans");
+    }
+
+    #[test]
+    fn the_draft_shows_what_both_teams_have_played() {
+        let mut e = engine_with_league();
+        // A champion that is spelled in two ways, as in Riot's and in GRID's files, is one champion.
+        let often = team_profile(&e.matches, "Red Lynx").unwrap().champion_pool[0].champion.clone();
+        let mut uses: Vec<&mut String> = e.matches.iter_mut().flat_map(|m| &mut m.participants).map(|p| &mut p.champion).filter(|c| **c == often).collect();
+        assert!(uses.len() > 1);
+        uses.iter_mut().step_by(2).for_each(|c| **c = c.to_uppercase());
+        let d: Value = serde_json::from_str(&e.set_teams("Team Azure", "Red Lynx", true)).unwrap();
+        for (who, team) in [("us", "Team Azure"), ("them", "Red Lynx")] {
+            let (h, p): (&Value, Value) = (&d["played"][who], serde_json::from_str(&e.profile_json(team).unwrap()).unwrap());
+            assert_eq!((&h["games"], &h["pool"], &h["roster"]), (&p["games"], &p["champion_pool"], &p["roster"]), "both steps show the same");
+            let pool = h["pool"].as_array().unwrap();
+            for role in Role::ALL {
+                let of = |list: &Value| list.as_array().unwrap().iter().filter(|c| c["role"] == json!(role)).map(|c| c["games"].as_u64().unwrap()).sum::<u64>();
+                assert_eq!((of(&h["pool"]), of(&h["roster"])), (p["games"].as_u64().unwrap(), p["games"].as_u64().unwrap()), "{team} {role:?}");
+            }
+            assert!(pool.iter().all(|c| e.db.get(c["champ"].as_u64().unwrap() as u8).name == c["champion"].as_str().unwrap()));
+            let mut seen: Vec<_> = pool.iter().map(|c| (c["champion"].to_string(), c["role"].to_string())).collect();
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), pool.len());
+        }
+        let none: Value = serde_json::from_str(&e.set_teams("Team Azure", "", true)).unwrap();
+        assert_eq!(none["played"]["them"], json!({"games": 0, "pool": [], "roster": []}));
     }
 
     #[test]

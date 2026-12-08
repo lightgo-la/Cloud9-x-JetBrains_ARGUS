@@ -116,17 +116,18 @@ try {
   const m = ctx.macro, j = m.jungle, f = m.late_game_formation, [us, them] = [ctx.draft.compositions.blue, ctx.draft.compositions.red];
   const opp = ctx.scenarios.simulator_inputs.opponent, plans = ctx.simulate.results;
   const fitted = /\+(\d\.\d)%p/.exec(ctx.scenarios.scenarios[0].evidence.find((e) => e.startsWith("Fitted")))?.[1] ?? "nothing was fitted";
+  const KO_NAMES = { Gnar: "나르", Poppy: "뽀삐", Irelia: "이렐리아", Sylas: "사일러스", Ziggs: "직스" };
   const row = (values) => `| ${values.join(" | ")} |`;
   const facts = {
     game_plan: [pct(f.one_three_one), f.snapshots.toLocaleString("en"), pct(f.grouped), m.dragon_vision.wards_per_window, m.dragon_vision.windows, m.dragon_vision.league_average_wards_per_window, pct(m.bot_laner.mid_after_14_rate), j.start_side.botside, j.first_gank_counts.top, time(j.mean_first_gank_s.top), j.level1_invades, m.games],
     early_counter: [j.first_gank_counts.top, j.level1_invades, j.start_side.botside, time(j.mean_first_gank_s.top), j.first_gank_counts.mid, m.dragon_vision.wards_per_window],
-    win_cons: [...["cc", "tank", "side", "early"].map((k) => row([us.totals[k], them.totals[k]])), pct(us.physical_share), pct(f.one_three_one), ...["Gnar", "Poppy", "Irelia", "Sylas", "Ziggs"].map((c) => (ctx.draft.picks.blue.includes(c) ? c : `${c} is not in the draft`))],
+    win_cons: [...["cc", "tank", "side", "early"].map((k) => row([us.totals[k], them.totals[k]])), pct(us.physical_share), pct(f.one_three_one), ...["Gnar", "Poppy", "Irelia", "Sylas", "Ziggs"].map((c) => ({ en: ctx.draft.picks.blue.includes(c) ? c : `${c} is not in the draft`, ko: KO_NAMES[c] }))],
     best_fit: [pct(opp.gank_share[0]), us.totals.cc + us.totals.tank, them.totals.cc + them.totals.tank, fitted, pct(opp.formation[0] + opp.formation[1])],
     compare: [...["level1", "ganks", "objectives", "late_game"].map((p) => row(plans.slice(0, 3).map((r) => signed(r.gold_contribution_by_phase[p])))), row(plans.slice(0, 3).map((r) => pct(r.win_rate, 1))), pct(plans[3].win_rate, 1), (plans[0].tuning_suggestions[0].delta_win * 100).toFixed(1)],
   };
   for (const [key, values] of Object.entries(facts)) {
     for (const lang of ["en", "ko"]) {
-      const missing = values.filter((v) => !EXAMPLES[key][lang].includes(String(v)));
+      const missing = values.map((v) => v?.[lang] ?? v).filter((v) => !EXAMPLES[key][lang].includes(String(v)));
       check(`example “${key}” (${lang}) quotes the demo's numbers`, missing.length === 0, missing.join(", "));
     }
   }

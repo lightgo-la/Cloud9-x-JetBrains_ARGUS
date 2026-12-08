@@ -55,6 +55,14 @@ pub struct ChampionUse {
     pub games: usize,
 }
 
+/// Who has played a role, and in how many of the games.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct PlayerUse {
+    pub player: String,
+    pub role: Role,
+    pub games: usize,
+}
+
 #[derive(Serialize, Clone, Debug)]
 pub struct TeamProfile {
     pub team: String,
@@ -67,6 +75,8 @@ pub struct TeamProfile {
     pub dragon_vision: VisionReport,
     pub tendency: Tendency,
     pub champion_pool: Vec<ChampionUse>,
+    /// By role, the usual player first.
+    pub roster: Vec<PlayerUse>,
     /// Season(s) the team is compared with, e.g. `2026` or `2025/2026`; `None` for games of unknown patches (synthetic ones).
     pub league_season: Option<String>,
     pub vs_league: Vec<Place>,
@@ -189,15 +199,22 @@ pub fn team_profile(matches: &[MatchTimeline], team: &str) -> Option<TeamProfile
     };
 
     let mut pool: Vec<ChampionUse> = Vec::new();
+    let mut roster: Vec<PlayerUse> = Vec::new();
     for g in &games {
         for p in g.m.members(g.side) {
             match pool.iter_mut().find(|c| c.champion == p.champion && c.role == p.role) {
                 Some(c) => c.games += 1,
                 None => pool.push(ChampionUse { champion: p.champion.clone(), role: p.role, games: 1 }),
             }
+            match roster.iter_mut().find(|x| x.player == p.player && x.role == p.role) {
+                Some(x) => x.games += 1,
+                None if p.player.is_empty() => {}
+                None => roster.push(PlayerUse { player: p.player.clone(), role: p.role, games: 1 }),
+            }
         }
     }
     pool.sort_by(|a, b| b.games.cmp(&a.games).then(a.role.cmp(&b.role)).then_with(|| a.champion.cmp(&b.champion)));
+    roster.sort_by(|a, b| a.role.cmp(&b.role).then(b.games.cmp(&a.games)).then_with(|| a.player.cmp(&b.player)));
 
     Some(TeamProfile {
         team: name,
@@ -210,6 +227,7 @@ pub fn team_profile(matches: &[MatchTimeline], team: &str) -> Option<TeamProfile
         dragon_vision,
         tendency,
         champion_pool: pool,
+        roster,
         league_season: compared.then(|| by_season.iter().map(|(b, _)| b.season.to_string()).collect::<Vec<_>>().join("/")),
         vs_league,
     })

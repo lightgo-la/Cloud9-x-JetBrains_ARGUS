@@ -13,7 +13,7 @@ pub mod split;
 use argus_domain::{Coord, MatchTimeline, Millis, Side};
 use serde::Serialize;
 
-pub use profile::{Tendency, TeamProfile, team_profile};
+pub use profile::{PlayerUse, TeamProfile, Tendency, team_profile};
 
 #[derive(Clone, Copy)]
 pub struct TeamGame<'a> {

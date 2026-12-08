@@ -70,7 +70,7 @@ Write scenarios that are genuinely different ways to beat this opponent with thi
 
 What 3,092 professional team games (2025-2026) show, so that you do not promise more: start side, the time and number of early ganks and lane swaps had no measurable effect on gold or wins; a control ward more before a dragon goes with a 2.4-point higher chance to take it; late in the game grouping goes with winning and 1-3-1 with losing, so split only with champions made for it. If the context has "traits", they place the opponent among professional teams (z: distance from the average, percentile): build the scenarios on the traits that stand out.
 
-Ground every scenario in the context: "evidence" lists the figures (with sample sizes) that motivate it, and the plan must not contradict them. Mark anything that relies on general game knowledge rather than the data as such. Phases give 2-4 concrete actions per window. Keep titles under eight words and summaries to one or two sentences.`;
+Ground every scenario in the context: "evidence" lists the figures (with sample sizes) that motivate it, and the plan must not contradict them. Mark anything that relies on general game knowledge rather than the data as such. Phases give 2-4 concrete actions per window. When you write Korean, call champions by the names in \`champion_names_ko\`. Keep titles under eight words and summaries to one or two sentences.`;
 
 const LANG = { en: "English", ko: "Korean" };
 

@@ -1,5 +1,6 @@
 // Step 1, Scout: map, jungle paths, vision, lanes and formations of one team.
 import { $, A, adjText, analysedTeam, CLUSTER_HEX, esc, fmt, heatView, MAX_PATHS, mmss, OTHER_HEX, pct, S, segValue, showError, stackBar, timed, tracksView, updatePerf } from "./core.js";
+import { playedHtml } from "./champions.js";
 import { t } from "./i18n.js";
 import { Minimap, RAMP_BLUE, RAMP_ORANGE } from "./map.js";
 
@@ -32,6 +33,7 @@ export function renderMacro() {
   drawMap();
   renderInsights();
   renderClusters();
+  $("m-played").innerHTML = playedHtml(S.profile.champion_pool, S.profile.roster);
   renderFormation();
   renderLanes();
   renderTable();

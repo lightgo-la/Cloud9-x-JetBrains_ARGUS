@@ -158,4 +158,10 @@ Not checked: the programs for macOS and Linux outside the workflow. The programs
   After an import its instructions fold away and the result stands above the choice of teams.
 * **Linux before a push:** `check-linux.sh` runs the steps of CI except the browser suites in WSL. With commit `31d6881`, which failed in CI, it stops at the same error.
 
-Rust 112, Node 85 and browser 396 checks pass.
+* **Champions played:** the scouting page, the draft and the report show which champions a team has played, by role and player. The draft has always preferred bans and
+  picks from this history; now each recommendation says how often both teams played it, and what is banned, picked or locked is struck out. Both steps read the same list
+  (tested), which adds up to the number of games in every role. A champion that Riot and GRID spell differently is counted once.
+* **Korean names:** all 173 champions have the name of Riot's Data Dragon 16.23.1. The search finds both languages, first consonants and half-typed syllables. The AI gets the
+  English names as before, with the Korean ones beside them when it answers in Korean; its answers were not checked, for lack of an API key. Camps and objectives on the map are still in English.
+
+Rust 113, Node 89 and browser 405 checks pass.
