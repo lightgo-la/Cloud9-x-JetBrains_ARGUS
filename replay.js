@@ -1,7 +1,7 @@
 // Step 4, "Watch a game": one of the simulated games on the map, next to the same game with the default plan.
 // The engine says what happens and where everybody walks (scenario-core/scene.rs); this module plays it.
 import { A, showError, wasm } from "./core.js";
-import { $, esc, mmss } from "./dom.js";
+import { $, esc, keepFocus, mmss } from "./dom.js";
 import { t } from "./i18n.js";
 import { Minimap } from "./map.js";
 
@@ -118,7 +118,8 @@ function play() {
   let before = performance.now();
   const step = (now) => {
     if (!$("rp-stage").offsetParent) return pause(); // another step of the app is shown
-    time = Math.min(length(), time + (Math.min(now - before, 100) / 1000) * rate());
+    // A frame can carry a time from before the click, and after a pause a very long one.
+    time = Math.min(length(), time + (Math.min(Math.max(now - before, 0), 100) / 1000) * rate());
     before = now;
     draw();
     if (time >= length()) return pause();
@@ -169,12 +170,17 @@ export function renderReplay(next) {
   load();
   const option = (value, label, on) => `<option value="${esc(value)}"${on ? " selected" : ""}>${esc(label)}</option>`;
   $("rp-plan").innerHTML = input.plans.map((p) => option(p.id, p.name, p.id === picked.plan)).join("");
-  $("rp-which").innerHTML = WHICH.map((w) => option(w, t(`rp_w_${w}`), w === picked.which)).join("");
   $("rp-speed").innerHTML = [["auto", t("rp_auto")], ["10", "×10"], ["30", "×30"], ["60", "×60"]].map(([v, l]) => option(v, l, v === picked.speed)).join("");
   $("rp-compare").checked = picked.compare;
   $("rp-none").hidden = !!show;
   $("rp-body").hidden = !show;
+  // Which game: with the number of such games, so that a rare one is not taken for the rule.
+  const count = show && { won: show.won, lost: show.games - show.won, only_plan: show.only_plan, only_default: show.only_default };
+  keepFocus($("rp-which"), () => ($("rp-which").innerHTML = WHICH.map((w) => `<button type="button" data-which="${w}" class="${w === picked.which ? "on" : ""}" aria-pressed="${w === picked.which}"${count?.[w] === 0 ? " disabled" : ""}>${esc(t(`rp_w_${w}`))}${count && w in count ? ` <span class="muted">${count[w].toLocaleString()}</span>` : ""}</button>`).join("")));
   if (!show) return;
+  // Two plans that end the same way are a poor picture of what a plan changes: say so and offer a better one.
+  $("rp-same").hidden = !(picked.compare && show.plan.win === show.default.win && show.only_plan > 0);
+  $("rp-same-text").textContent = t(show.plan.win ? "rp_both_win" : "rp_both_lose");
   const name = input.plans.find((p) => p.id === picked.plan).name;
   $("rp-about").textContent = `${t("rp_about", { g: show.game + 1, n: show.games.toLocaleString() })} ${t("rp_counts", { a: show.only_plan, b: show.only_default })}`;
   $("rp-title-0").textContent = name;
@@ -201,8 +207,19 @@ export function initReplay() {
   });
   const change = (id, set) => ($(id).onchange = (e) => { set(e.target); renderReplay(input); });
   change("rp-plan", (x) => (picked.plan = x.value));
-  change("rp-which", (x) => (picked.which = x.value));
   change("rp-compare", (x) => (picked.compare = x.checked));
+  const choose = (which) => {
+    picked.which = which;
+    renderReplay(input);
+  };
+  $("rp-which").onclick = (e) => {
+    const b = e.target.closest("[data-which]");
+    if (b) choose(b.dataset.which);
+  };
+  $("rp-differ").onclick = () => {
+    choose("only_plan");
+    $("rp-play").focus({ preventScroll: true }); // the link is gone
+  };
   $("rp-speed").onchange = (e) => (picked.speed = e.target.value);
   $("rp-play").onclick = () => (frame ? pause() : play());
   $("rp-range").oninput = (e) => jump(Number(e.target.value));
