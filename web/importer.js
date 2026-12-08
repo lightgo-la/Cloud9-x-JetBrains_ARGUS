@@ -20,7 +20,6 @@ const reason = (e) => (KINDS.includes(e.kind) ? t(`imp_e_${e.kind}`, { m: e.mess
 function statusText() {
   if (problem) return reason(problem);
   if (view.state === "running") return view.of ? (view.done < view.of ? t("imp_reading", { n: view.done, of: view.of }) : t("imp_writing")) : t("imp_starting");
-  if (view.state === "done") return t("imp_done", { games: view.result.games.toLocaleString(), teams: view.result.teams, s: Math.max(1, Math.round(view.result.ms / 1000)) });
   if (view.state === "failed") return reason(view.error);
   return view.state === "canceled" ? t("imp_canceled") : "";
 }
@@ -40,6 +39,10 @@ export function relabelImport() {
   const text = statusText();
   if ($("imp-status").textContent !== text) $("imp-status").textContent = text;
   $("imp-status").classList.toggle("bad", !!problem || view.state === "failed");
+  // The good news stands where it goes on: above the choice of teams.
+  const done = view.state === "done";
+  $("imp-result").hidden = !done;
+  $("imp-result").textContent = done ? t("imp_done", { games: view.result.games.toLocaleString(), teams: view.result.teams, s: Math.max(1, Math.round(view.result.ms / 1000)) }) : "";
 }
 
 /** Looks every half second until the import is over, also one that was started before the page was reloaded. */
@@ -53,7 +56,11 @@ async function follow() {
     }
     relabelImport();
   }
-  if (view.state === "done") await onDone();
+  if (view.state !== "done") return;
+  await onDone();
+  $("imp").open = false;
+  const at = document.activeElement; // the button that was pressed is disabled or folded away by now
+  if ($("data-menu").open && (!at || at === document.body || $("imp").contains(at))) $("lib-us").focus();
 }
 
 async function start(dir) {
@@ -90,6 +97,10 @@ export async function initImport(opts) {
     start($("imp-dir").value).catch(opts.showError);
   };
   $("imp-stop").onclick = () => ask("/api/import", { cancel: true }).catch(opts.showError);
+  $("lib-load").addEventListener("click", () => {
+    if (view.state === "done") view = { ...view, state: "idle" };
+    relabelImport();
+  });
   // Somebody who has just unpacked the data opens the menu again.
   $("imp").addEventListener("toggle", search);
   $("data-menu").addEventListener("toggle", search);

@@ -149,3 +149,13 @@ The figures describe the drawing; nothing the app calculates depends on them.
 Also: the replay has a test that gives its first frame a time from before the click, which is what stopped it on the public site on 2026-12-08; it fails with the old code.
 
 Not checked: the programs for macOS and Linux outside the workflow. The programs are not signed, so Windows and macOS warn before the first start.
+
+## Addition of 2026-12-09
+
+* **Other maps:** a Riot file that names another map than Summoner's Rift (ARAM, Arena) is refused with that reason; before, it was analysed as if it were one. A timeline
+  without match data is judged by where red starts. All 63 real tournament files are still accepted. No real ARAM file was available; the tests use made-up ones.
+* **Data menu:** it scrolls instead of growing out of the window, checked from 761 x 560 to 1366 x 768 with everything open, and no longer leaves the left edge on tablets.
+  After an import its instructions fold away and the result stands above the choice of teams.
+* **Linux before a push:** `check-linux.sh` runs the steps of CI except the browser suites in WSL. With commit `31d6881`, which failed in CI, it stops at the same error.
+
+Rust 112, Node 85 and browser 396 checks pass.

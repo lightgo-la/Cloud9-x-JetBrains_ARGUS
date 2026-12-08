@@ -15,6 +15,8 @@ const samples = path.join(ROOT, "web/samples");
 const names = JSON.parse(readFileSync(path.join(samples, "manifest.json"), "utf8")).files;
 writeFileSync(path.join(DIR, "bad.json"), '{"hello": 1}');
 writeFileSync(path.join(DIR, "broken.json"), "not json at all");
+const players = Array.from({ length: 10 }, (_, i) => ({ participantId: i + 1, teamId: i < 5 ? 100 : 200, championName: "Ahri", teamPosition: "" }));
+writeFileSync(path.join(DIR, "aram.json"), JSON.stringify({ match: { info: { mapId: 12, gameDuration: 1200, participants: players } }, timeline: { info: { frames: [{ timestamp: 0 }, { timestamp: 1200000 }] } } }));
 copyFileSync(path.join(samples, names[0]), path.join(DIR, "good1.json"));
 copyFileSync(path.join(samples, names[1]), path.join(DIR, "good2.json"));
 
@@ -47,6 +49,9 @@ try {
   const bad = await upload("bad.json", "broken.json");
   check("unreadable files: samples, teams and label stay", bad.matches === start.matches && bad.us === start.us && bad.them === start.them && bad.saved === start.saved && bad.label === start.label && bad.synthetic, JSON.stringify(bad));
   check("every unreadable file is named in the error", bad.error.includes("bad.json") && bad.error.includes("broken.json"), bad.error);
+
+  const aram = await upload("aram.json");
+  check("a game on another map is refused with a reason", aram.matches === start.matches && aram.synthetic && /aram\.json: This game was not played on Summoner/.test(aram.error) && !/adapter/.test(aram.error), aram.error);
 
   const mixed = await upload("bad.json", "good1.json");
   check("a readable file replaces the samples, the unreadable one is reported", mixed.matches === 1 && !mixed.synthetic && mixed.us !== "" && mixed.error.includes("bad.json") && !mixed.error.includes("good1.json"), JSON.stringify(mixed));

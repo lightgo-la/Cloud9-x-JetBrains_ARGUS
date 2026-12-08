@@ -117,7 +117,7 @@ pub fn to_riot_bundle(doc: &GridDoc, frame_ms: u32) -> Value {
     json!({
         "teamNames": {"100": name("blue"), "200": name("red")},
         "match": {"metadata": {"matchId": format!("{}-RIOT", doc.game_id)},
-                  "info": {"gameDuration": doc.duration_ms / 1000, "participants": participants}},
+                  "info": {"mapId": 11, "gameDuration": doc.duration_ms / 1000, "participants": participants}},
         "timeline": {"metadata": {"matchId": format!("{}-RIOT", doc.game_id)},
                      "info": {"frameInterval": frame_ms, "frames": frames}},
     })

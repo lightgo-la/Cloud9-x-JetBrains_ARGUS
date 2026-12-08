@@ -29,12 +29,16 @@ pub fn adapters() -> [&'static dyn TimelineAdapter; 2] {
     [&GridLikeAdapter, &RiotMatchV5Adapter]
 }
 
+/// How the error for a game on another map (ARAM, Arena, ...) starts. The page recognises it by this text.
+pub const OTHER_MAP: &str = "not played on Summoner's Rift";
+
 /// Tries every adapter; returns the first success or all failure reasons.
 pub fn parse_any(raw: &str) -> Result<MatchTimeline, AdapterError> {
     let mut reasons = Vec::new();
     for a in adapters() {
         match a.parse(raw) {
             Ok(m) => return Ok(m),
+            Err(e) if e.0.starts_with(OTHER_MAP) => return Err(e), // read and understood: the other reasons would only confuse
             Err(e) => reasons.push(format!("{}: {}", a.id(), e)),
         }
     }
@@ -267,6 +271,8 @@ pub fn grid_to_timeline(doc: &GridDoc) -> Result<MatchTimeline, AdapterError> {
 /// * positions exist only once per frame (default 60 s) — 5 s pathing is interpolated;
 /// * `WARD_PLACED` has no coordinates — the placer's interpolated position is used
 ///   and the event is flagged `pos_estimated`.
+///
+/// Only games on Summoner's Rift are accepted: zones, objectives and walls mean nothing elsewhere.
 pub struct RiotMatchV5Adapter;
 
 #[derive(Deserialize)]
@@ -376,6 +382,7 @@ struct RiotMatchBare {
     participants: Option<Vec<RiotMatchParticipant>>,
     platform_id: Option<String>,
     game_id: Option<RiotGameId>,
+    map_id: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -385,6 +392,17 @@ struct RiotMatchInfo {
     game_duration: u32,
     game_version: Option<String>,
     participants: Vec<RiotMatchParticipant>,
+    map_id: Option<u32>,
+}
+
+/// Riot's id of Summoner's Rift since 2014; 12 is the Howling Abyss (ARAM), 30 the Arena.
+const SUMMONERS_RIFT: u32 = 11;
+
+/// A timeline does not name its map, but its first frame shows both teams at their fountains. Every other map is smaller (the Howling Abyss
+/// ends at 12,850), so nobody stands near red's. In 63 tournament games all red players were within 800 units of it.
+fn starts_elsewhere(first: &RiotFrame) -> bool {
+    let red: Vec<Coord> = (6..=10u8).filter_map(|id| first.participant_frames.get(&id.to_string())?.position).map(|p| Coord::new(p.x, p.y)).collect();
+    first.timestamp < 5_000 && red.len() == 5 && red.iter().all(|p| p.dist(Side::Red.fountain()) > 2_000.0)
 }
 
 #[derive(Deserialize)]
@@ -437,8 +455,14 @@ impl TimelineAdapter for RiotMatchV5Adapter {
         if let Some(m) = b.match_ {
             let bare_id = m.bare.game_id.as_ref().map(|g| g.with_platform(m.bare.platform_id.as_deref()));
             match_id = match_id.or_else(|| m.metadata.and_then(|m| m.match_id)).or(bare_id);
-            let bare = RiotMatchInfo { game_duration: m.bare.game_duration, game_version: m.bare.game_version, participants: m.bare.participants.unwrap_or_default() };
+            let bare = RiotMatchInfo { game_duration: m.bare.game_duration, game_version: m.bare.game_version, participants: m.bare.participants.unwrap_or_default(), map_id: m.bare.map_id };
             info = Some(m.info.unwrap_or(bare));
+        }
+        match info.as_ref().and_then(|i| i.map_id) {
+            Some(SUMMONERS_RIFT) => {}
+            Some(id) => return Err(AdapterError(format!("{OTHER_MAP} (map {id})"))),
+            None if starts_elsewhere(&frames[0]) => return Err(AdapterError(OTHER_MAP.into())),
+            None => {}
         }
         let match_id = match_id.or_else(|| timeline.game_id.map(|g| g.with_platform(None))).unwrap_or_else(|| "riot-match".into());
 
@@ -715,6 +739,24 @@ mod tests {
         let raw = r#"{"frameInterval":60000,"gameId":7,"frames":[{"timestamp":0,"participantFrames":{"1":{"position":{"x":1,"y":1}}},"events":[]},{"timestamp":60000,"participantFrames":{},"events":[]}]}"#;
         let m = parse_any(raw).unwrap();
         assert_eq!((m.match_id.as_str(), m.teams[0].as_str()), ("7", "Blue Team"));
+    }
+
+    #[test]
+    fn games_on_other_maps_are_refused() {
+        for wrapped in [false, true] {
+            let on = |map: u32| parse_any(&tournament_json(wrapped, "").replacen(r#""gameDuration""#, &format!(r#""mapId":{map},"gameDuration""#), 1));
+            assert!(on(11).is_ok());
+            assert_eq!(on(12).unwrap_err().0, "not played on Summoner's Rift (map 12)", "one clear reason, not one per adapter");
+            assert!(on(30).is_err());
+        }
+        // A timeline on its own: only the place of red's fountain tells.
+        let at = |red: u32, t: u32| {
+            let frames: Vec<String> = (1..=10).map(|i| format!(r#""{i}":{{"position":{{"x":{0},"y":{0}}}}}"#, if i <= 5 { 600 } else { red })).collect();
+            parse_any(&format!(r#"{{"gameId":7,"frames":[{{"timestamp":{t},"participantFrames":{{{}}},"events":[]}},{{"timestamp":{},"participantFrames":{{}},"events":[]}}]}}"#, frames.join(","), t + 60_000))
+        };
+        assert!(at(14_340, 0).is_ok());
+        assert_eq!(at(12_850, 0).unwrap_err().0, OTHER_MAP);
+        assert!(at(8_000, 600_000).is_ok(), "a later part of a game starts anywhere");
     }
 
     #[test]
