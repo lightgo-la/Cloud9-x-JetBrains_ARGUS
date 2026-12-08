@@ -255,7 +255,7 @@ fn normal(u: f32) -> f32 {
 }
 
 
-fn slots(seed: u64, game: u64) -> [f32; SLOTS] {
+pub(crate) fn slots(seed: u64, game: u64) -> [f32; SLOTS] {
     let mut x = seed ^ game.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xA076_1D64_78BD_642F;
     std::array::from_fn(|_| {
         x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -284,15 +284,25 @@ fn categorical(u: f32, w: &[f32]) -> usize {
 
 // ------------------------------------------------------------------ one game
 
-struct OppPlan {
-    start: JungleStart,
-    invade: bool,
-    gank: GankLane,
-    gank_s: f32,
-    lane_swap: bool,
-    formation: LateFormation,
+#[derive(Clone, Copy)]
+pub(crate) struct OppPlan {
+    pub start: JungleStart,
+    pub invade: bool,
+    pub gank: GankLane,
+    pub gank_s: f32,
+    pub lane_swap: bool,
+    pub formation: LateFormation,
     focus: ObjectiveFocus,
-    wards: f32,
+    pub wards: f32,
+}
+
+/// Wards before an objective.
+pub(crate) fn wards_of(vision: Level3) -> f32 {
+    match vision {
+        Level3::Low => 2.0,
+        Level3::Medium => 4.0,
+        Level3::High => 7.0,
+    }
 }
 
 fn sample_opponent(o: &Opponent, u: &[f32; SLOTS]) -> OppPlan {
@@ -366,10 +376,38 @@ fn power(f: LateFormation, me: &Comp, opp: &Comp, opp_f: LateFormation) -> f32 {
     base + force
 }
 
+/// The modelled moments of a game, minutes. Early: dragon, grubs, dragon, Herald, dragon.
+pub(crate) const EARLY_AT: [f32; 5] = [6.0, 8.5, 11.5, 15.5, 17.0];
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Late {
+    Dragon,
+    Baron,
+    Segment,
+}
+pub(crate) const LATE_AT: [(f32, Late); 6] = [(21.5, Late::Dragon), (22.0, Late::Baron), (22.5, Late::Segment), (27.5, Late::Segment), (28.0, Late::Baron), (32.5, Late::Segment)];
+
+/// What happened in one game, in enough detail to tell it (`scene`).
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Story {
+    /// The opponent of this game; always set.
+    pub opp: Option<OppPlan>,
+    /// Won or lost at level 1, if it came to a fight.
+    pub level1: Option<bool>,
+    pub our_gank_s: f32,
+    /// Gold of the gank against us and of our own. 400: we turned theirs around, -350: ours ran into their jungler.
+    pub their_gank: f32,
+    pub our_gank: f32,
+    /// Taken by us, and the gold.
+    pub early: [(bool, f32); 5],
+    pub late: [Option<(bool, f32)>; 6],
+    /// Index of the late event that brought the fourth dragon.
+    pub soul_at: Option<usize>,
+}
+
 #[derive(Default)]
-struct GameOut {
-    win: bool,
-    first_blood: Option<bool>,
+pub(crate) struct GameOut {
+    pub win: bool,
+    pub first_blood: Option<bool>,
     invade: Option<bool>,
     their_gank: Option<bool>,
     our_gank: Option<bool>,
@@ -378,21 +416,19 @@ struct GameOut {
     soul: Option<bool>,
     topside_us: u8,
     barons: [u8; 2],
-    early_end: bool,
-    gold_at: [f32; 7],
-    contrib: [f32; 5],
+    pub early_end: bool,
+    pub gold_at: [f32; 7],
+    pub contrib: [f32; 5],
     their_gank_lane: usize,
+    pub story: Story,
 }
 
-fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
+pub(crate) fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
     let (us, th, p) = (&inp.us, &inp.them, inp.plan);
     let o = sample_opponent(&inp.opponent, u);
     let mut out = GameOut { their_gank_lane: [GankLane::Top, GankLane::Mid, GankLane::Bot, GankLane::None].iter().position(|&l| l == o.gank).unwrap(), ..Default::default() };
-    let our_wards = match p.vision {
-        Level3::Low => 2.0,
-        Level3::Medium => 4.0,
-        Level3::High => 7.0,
-    };
+    out.story.opp = Some(o);
+    let our_wards = wards_of(p.vision);
     let mut gold = 0.0f32;
     let mut at: [Option<f32>; 7] = [None; 7];
 
@@ -417,6 +453,9 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
     if p.level1 == Level1::Invade {
         out.invade = Some(l1 > 0.0);
     }
+    if p.level1 == Level1::Invade || o.invade {
+        out.story.level1 = Some(l1 > 0.0);
+    }
     if let Some(w) = out.first_blood {
         l1 += if w { 300.0 } else { -300.0 };
     }
@@ -429,6 +468,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         Timing::Standard => DEFAULT_GANK_S - 10.0,
         Timing::Late => DEFAULT_GANK_S + 35.0,
     };
+    out.story.our_gank_s = our_gank_s;
     let mut g2 = 0.0;
     let counter = p.jungle_focus == JungleFocus::CounterGank;
     if o.gank != GankLane::None {
@@ -442,13 +482,14 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         }
         let ok = u[S_THEIR_GANK] < sig(x);
         out.their_gank = Some(ok);
-        g2 += if ok {
+        out.story.their_gank = if ok {
             -350.0
         } else if counter && u[S_COUNTER] < 0.33 * n {
             400.0 // counter-gank turned it around
         } else {
             60.0
         };
+        g2 += out.story.their_gank;
     }
     match p.jungle_focus {
         JungleFocus::Farm => g2 += 40.0,
@@ -471,13 +512,14 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         let x = -0.4 + 0.5 * (us.early() - th.lane_survival(lane)) - WARD_GANK * (o.wards - 4.0) + timing + focus - 0.4 * their_jg;
         let ok = u[S_OUR_GANK] < sig(x);
         out.our_gank = Some(ok);
-        g2 += if ok {
+        out.story.our_gank = if ok {
             350.0
         } else if u[S_PUNISH] < 0.35 * their_jg {
             -350.0
         } else {
             -80.0
         };
+        g2 += out.story.our_gank;
     }
     gold += g2;
     out.contrib[1] = g2;
@@ -521,7 +563,7 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         (ObjectiveFocus::TopSide, false) => -0.22,
         _ => 0.0,
     };
-    let early_objs: [(f32, bool, f32); 5] = [(6.0, false, 250.0), (8.5, true, 300.0), (11.5, false, 250.0), (15.5, true, 450.0), (17.0, false, 250.0)];
+    let early_objs: [(f32, bool, f32); 5] = [(EARLY_AT[0], false, 250.0), (EARLY_AT[1], true, 300.0), (EARLY_AT[2], false, 250.0), (EARLY_AT[3], true, 450.0), (EARLY_AT[4], false, 250.0)];
     let mut obj_gold = 0.0;
     for (k, &(min, topside, value)) in early_objs.iter().enumerate() {
         pass(min, &mut gold, &mut at);
@@ -542,21 +584,16 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
                 out.first_dragon_us = win;
             }
         }
+        out.story.early[k] = (win, d);
         gold += d;
         obj_gold += d;
     }
     out.contrib[3] = obj_gold;
 
     // 5) Late game ------------------------------------------------------------
-    enum Ev {
-        Dragon,
-        Baron,
-        Segment,
-    }
-    let late: [(f32, Ev); 6] = [(21.5, Ev::Dragon), (22.0, Ev::Baron), (22.5, Ev::Segment), (27.5, Ev::Segment), (28.0, Ev::Baron), (32.5, Ev::Segment)];
     let mut late_gold = 0.0;
     let mut ended = false;
-    for (k, (min, ev)) in late.iter().enumerate() {
+    for (k, (min, ev)) in LATE_AT.iter().enumerate() {
         pass(*min, &mut gold, &mut at);
         let soul = match out.soul {
             Some(true) => 0.5,
@@ -566,31 +603,34 @@ fn sim_game(inp: &SimInput, u: &[f32; SLOTS]) -> GameOut {
         let tempo = tempo_term(*min, us, th, p.tempo);
         let r = u[S_LATE + k];
         let d = match ev {
-            Ev::Dragon => {
+            Late::Dragon => {
                 let x = gold / OBJECTIVE_GOLD + 0.45 * (us.fight() - th.fight()) + tempo + WARD_OBJECTIVE * (our_wards - o.wards) + focus_bonus(p.objective_focus, false) - focus_bonus(o.focus, false) + side(false);
                 let win = r < sig(x);
                 out.dragons[if win { 0 } else { 1 }] += 1;
                 let mut d = if win { 250.0 } else { -250.0 };
                 if out.soul.is_none() && out.dragons[0] >= 4 {
                     out.soul = Some(true);
+                    out.story.soul_at = Some(k);
                     d += 800.0;
                 } else if out.soul.is_none() && out.dragons[1] >= 4 {
                     out.soul = Some(false);
+                    out.story.soul_at = Some(k);
                     d -= 800.0;
                 }
                 d
             }
-            Ev::Baron => {
+            Late::Baron => {
                 let x = gold / BARON_GOLD + 0.5 * (us.fight() - th.fight()) + tempo + WARD_OBJECTIVE * (our_wards - o.wards) + soul;
                 let win = r < sig(x);
                 out.barons[if win { 0 } else { 1 }] += 1;
                 if win { 1200.0 } else { -1200.0 }
             }
-            Ev::Segment => {
+            Late::Segment => {
                 let x = 0.5 * (power(p.late_formation, us, th, o.formation) - power(o.formation, th, us, p.late_formation)) + gold / BARON_GOLD + tempo + soul;
                 if r < sig(x) { 700.0 } else { -700.0 }
             }
         };
+        out.story.late[k] = Some((d > 0.0, d));
         gold += d;
         late_gold += d;
         if *min >= 25.0 && gold.abs() > DECIDED_GOLD {

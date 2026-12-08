@@ -48,9 +48,14 @@ fn opponent(rng: &mut Rng) -> Opponent {
     }
 }
 
+/// Two compositions of real champions and an opponent.
+pub fn matchup(rng: &mut Rng, db: &ChampionDb, seed: u64) -> SimInput {
+    SimInput { us: comp(rng, db), them: comp(rng, db), opponent: opponent(rng), plan: Default::default(), runs: 4000, seed, blue: Some(rng.chance(0.5)) }
+}
+
 pub fn run(run: u64, seed: u64, db: &ChampionDb, b: &mut Book, stats: &mut PlanStats) {
     let mut rng = Rng::new(seed ^ 0x51A4_17E5);
-    let base = SimInput { us: comp(&mut rng, db), them: comp(&mut rng, db), opponent: opponent(&mut rng), plan: Default::default(), runs: 4000, seed, blue: Some(rng.chance(0.5)) };
+    let base = matchup(&mut rng, db, seed);
     let default = simulate(&base).win_rate;
     for s in suggest::tuned(&base) {
         let d = simulate(&SimInput { plan: s.plan, ..base.clone() }).win_rate - default;

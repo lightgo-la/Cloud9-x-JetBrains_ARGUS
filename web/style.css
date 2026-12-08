@@ -480,3 +480,30 @@ button.link { background: none; border: 0; padding: 0; }
 .empty button { margin-top: 12px; }
 .msg.example .badge { display: inline-block; margin-bottom: 6px; }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---- watch a game ---- */
+.rp-stage { display: grid; grid-template-columns: minmax(0, 560px); gap: 14px; justify-content: center; margin: 8px 0; }
+.rp-stage.two { grid-template-columns: repeat(2, minmax(0, 560px)); }
+.rp-stage figure { margin: 0; min-width: 0; }
+.rp-stage figcaption { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.rp-stage canvas { display: block; width: 100%; height: auto; aspect-ratio: 1; border-radius: 4px; }
+.rp-gold { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rp-gold.up, .rp-events td.up { color: #6fd07f; }
+.rp-gold.down, .rp-events td.down { color: #f08a8b; }
+.rp-now { min-height: 2.9em; margin: 6px 0 0; font-size: 13px; }
+.rp-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 4px 0 10px; }
+.rp-time { width: 44px; font-variant-numeric: tabular-nums; text-align: right; }
+.rp-line { position: relative; flex: 1 1 260px; }
+.rp-line input { display: block; width: 100%; margin: 0; padding: 0; }
+.rp-marks { position: relative; height: 8px; margin: 2px 8px 0; }
+.rp-marks i { position: absolute; width: 3px; height: 8px; margin-left: -1px; border-radius: 1px; background: #0aac23; }
+.rp-marks i.down { background: var(--critical); }
+.rp-events { overflow-x: auto; }
+.rp-events td:first-child { white-space: nowrap; }
+.rp-events tr.differs td { background: #1f2a38; }
+.rp-events tr.now td:first-child { box-shadow: inset 3px 0 0 var(--text-primary); }
+@media (max-width: 900px) {
+  .rp-stage.two { grid-template-columns: minmax(0, 560px); }
+  .rp-bar { position: sticky; bottom: 0; z-index: 4; padding: 8px 0; background: #191919; } /* two maps are higher than a phone */
+}
+.rp-score { margin: 0 0 6px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }

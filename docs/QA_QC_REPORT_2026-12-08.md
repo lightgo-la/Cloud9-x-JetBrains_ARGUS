@@ -103,3 +103,30 @@ The figures of the plans above were measured again with the corrected jungle mod
 987654321), "Punish their first gank" gains 1.5 to 1.9 points, "Use their start" is still the weakest (10 to 17 % noticeably worse).
 The QA drafts now use the app's own search settings (depth 4 instead of 3) and let the red side begin in half of the cases. With depth 3 the side that
 picks last missed the target for warnings (97.6 %); with the app's settings it is met (99.1 to 99.7 %, target 98.5 %).
+
+## Addition: watching a simulated game
+
+Step 4 can show one of the simulated games on the map, next to the same game with the default plan. Checked in unit tests, in `argus-qa qc` (any plan against any
+opponent) and in `tests/web/replay_e2e.mjs`:
+
+* the game is one of the simulated ones, and its events add up to the gold the model gives for objectives and late game;
+* the typical game stays between the quartiles of all gold curves;
+* with the same luck the opponent does the same in both games;
+* nobody walks faster than a champion can, except home after a death, and junglers and teams are where their ganks and objectives happen.
+
+On the way a wrong label was found: the plans said "standard gank (~3:20)", but since the model follows the season 2026 it means 2:45 (early 2:15, late 3:30).
+
+### Map and movement
+
+The map now has walls, rounded lanes and buildings (`argus-domain/terrain.rs`, outlines drawn by hand), and the players of a drawn game walk around the walls, go to the
+river, place wards and go home. `argus-qa scene` holds 60 drawn games against 222 professional ones of 2026 (averages over teams and time):
+
+| real / drawn | 2:30-5:00 | 5-10 min | 10-14 min | 14-20 min | 20-25 min | 25-32 min |
+|---|---|---|---|---|---|---|
+| walked in 5 s | 604 / 740 | 686 / 838 | 781 / 801 | 791 / 855 | 831 / 953 | 817 / 868 |
+| distance between mates | 7484 / 7411 | 7105 / 6314 | 6687 / 6774 | 5613 / 5165 | 4419 / 3320 | 3726 / 3425 |
+| at home, % | 6 / 6 | 7 / 9 | 9 / 8 | 10 / 13 | 12 / 14 | 15 / 13 |
+| in the river, % | 12 / 16 | 19 / 24 | 19 / 21 | 20 / 20 | 18 / 16 | 16 / 11 |
+
+Target: within 40 % of the real figure, or 5 points for shares. Professionals are inside the drawn walls in 0.92 % of 222 games' recorded positions (target: below 2 %).
+The figures describe the drawing; nothing the app calculates depends on them.

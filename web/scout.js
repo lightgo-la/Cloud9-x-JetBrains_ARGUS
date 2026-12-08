@@ -67,7 +67,7 @@ function visibleTracks() {
       if (side !== "both" && tr.side !== side && !hover) continue;
       if (i >= MAX_PATHS && !main.includes(i) && !hover) continue; // real teams vary: the rest is in the list, hover to see it
       const strong = S.hoverCluster < 0 ? main.includes(i) : hover;
-      out.push({ kind: "cluster", i, pts, color: hover && clusterHex(i) === OTHER_HEX ? "#e6e6e6" : clusterHex(i), width: strong ? 4 : 2, alpha: strong ? 1 : 0.22, ticks: strong, strong, side: tr.side, label: tr.label, count: tr.count });
+      out.push({ kind: "cluster", i, pts, color: hover && clusterHex(i) === OTHER_HEX ? "#e6e6e6" : clusterHex(i), width: strong ? 4 : 2, alpha: strong ? 1 : 0.22, ticks: strong, step: S.trackIndex.step_s, strong, side: tr.side, label: tr.label, count: tr.count });
     } else if ($("m-games").checked && (side === "both" || tr.side === side)) {
       const i = clusterIndexOfGame(tr.label, tr.side);
       out.push({ kind: "game", i, pts, color: clusterHex(i), width: 1, alpha: 0.35, label: tr.label, count: 1 });

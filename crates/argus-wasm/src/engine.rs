@@ -3,7 +3,8 @@
 //! written into owned `Vec<f32>` buffers that JS views in place.
 
 use argus_domain::adapter::parse_any;
-use argus_domain::{MatchTimeline, Monster, Role, Side};
+use argus_domain::terrain::around_walls;
+use argus_domain::{Half, MatchTimeline, Monster, Role, Side};
 use draft_core::eval::{Adjustment, CompReport, report, weights_vs};
 use draft_core::search::{SearchConfig, recommend};
 use draft_core::series::FearlessMode;
@@ -27,6 +28,8 @@ pub struct Engine {
     priority: Vec<f32>,
     heat: Vec<f32>,
     tracks: Vec<f32>,
+    /// Positions of the two games of `replay_json`.
+    scene: Vec<f32>,
 }
 
 impl Default for Engine {
@@ -63,6 +66,7 @@ impl Engine {
             priority: Vec::new(),
             heat: vec![0.0; CELLS],
             tracks: Vec::new(),
+            scene: Vec::new(),
         }
     }
 
@@ -115,6 +119,16 @@ impl Engine {
         Ok(serde_json::to_string(&p).unwrap())
     }
 
+    /// What the map is drawn from: walls, lanes (blue's base to red's) and the buildings of both sides. It never changes.
+    pub fn map_json() -> String {
+        use argus_domain::terrain::{buildings, lane_line, walls};
+        let of = |s| {
+            let (towers, inhibitors, nexus) = buildings(s);
+            json!({"side": s, "towers": towers, "inhibitors": inhibitors, "nexus": nexus})
+        };
+        json!({"walls": walls(), "lanes": argus_domain::Lane::ALL.map(lane_line), "buildings": Side::BOTH.map(of)}).to_string()
+    }
+
     // ------------------------------------------------------- zero-copy buffers
 
     pub fn heat(&self) -> &[f32] {
@@ -122,6 +136,9 @@ impl Engine {
     }
     pub fn tracks(&self) -> &[f32] {
         &self.tracks
+    }
+    pub fn scene(&self) -> &[f32] {
+        &self.scene
     }
 
     /// `monster`: "all" | "dragon" | "grubs" | "herald" | "baron".
@@ -155,6 +172,8 @@ impl Engine {
     /// Fills the track buffer with `[x0, y0, x1, y1, ...]` for each path cluster's mean
     /// track followed by every game's own track; returns the index.
     pub fn compute_tracks(&mut self, team: &str) -> Result<String, String> {
+        /// Points per 5 seconds: with fewer the lines cut the corners of walls.
+        const FINE: usize = 5;
         let games = team_games(&self.matches, team);
         if games.is_empty() {
             return Err(format!("no games for team {team:?}"));
@@ -164,7 +183,8 @@ impl Engine {
         let mut index = Vec::new();
         let mut push = |tracks: &mut Vec<f32>, kind: &str, label: &str, side: Side, count: usize, pts: &[argus_domain::Coord]| {
             let offset = tracks.len();
-            for p in pts {
+            let pts = around_walls(pts, FINE);
+            for p in &pts {
                 tracks.push(p.x);
                 tracks.push(p.y);
             }
@@ -176,7 +196,7 @@ impl Engine {
         for g in &r.per_game {
             push(&mut self.tracks, "game", &g.match_id, g.side, 1, &g.track);
         }
-        Ok(json!({"step_s": macro_core::jungle::PATH_STEP_MS / 1000, "tracks": index, "low_resolution": r.low_resolution}).to_string())
+        Ok(json!({"step_s": macro_core::jungle::PATH_STEP_MS as usize / 1000 / FINE, "tracks": index, "low_resolution": r.low_resolution}).to_string())
     }
 
     // ----------------------------------------------------------------- draft
@@ -327,6 +347,42 @@ impl Engine {
             })
             .collect();
         Ok(json!({"inputs": info, "runs": base.runs, "seed": base.seed, "baseline": baseline, "results": results, "phases": scenario_core::sim::PHASES}).to_string())
+    }
+
+    /// One of the simulated games to watch: `{"plan":{..},"which":"typical","runs":2000,"seed":2026}` (see `scene::Which`). Returns the events of
+    /// the game with this plan and with the default plan, or `null` if there is no such game; the positions are in the scene buffer, for each game
+    /// `rows` times ten players `x, y` from `offset` on.
+    pub fn replay_json(&mut self, request: &str) -> Result<String, String> {
+        use scenario_core::scene;
+        #[derive(serde::Deserialize)]
+        struct Req {
+            plan: scenario_core::Plan,
+            which: scene::Which,
+            #[serde(default)]
+            runs: Option<u32>,
+            #[serde(default)]
+            seed: Option<u64>,
+        }
+        let req: Req = serde_json::from_str(request).map_err(|e| format!("invalid replay request: {e}"))?;
+        let mut inp = self.sim_base().0;
+        (inp.plan, inp.runs, inp.seed) = (req.plan, req.runs.unwrap_or(2000).clamp(100, 20_000), req.seed.unwrap_or(2026));
+        let Some(show) = scene::show(&inp, req.which, &self.their_paths()) else { return Ok("null".into()) };
+        self.scene.clear();
+        let mut v = serde_json::to_value(&show).map_err(|e| e.to_string())?;
+        for (name, r) in [("plan", &show.plan), ("default", &show.default)] {
+            v[name]["offset"] = json!(self.scene.len());
+            v[name]["rows"] = json!(r.positions.len() / 10);
+            self.scene.extend(r.positions.iter().flat_map(|c| [c.x, c.y]));
+        }
+        Ok(v.to_string())
+    }
+
+    /// How the opponent's jungler usually walks on the side they have in this game, by the half of the map they start on.
+    fn their_paths(&self) -> scenario_core::scene::Paths {
+        let games = self.them_team.as_deref().map(|t| team_games(&self.matches, t)).unwrap_or_default();
+        let report = macro_core::jungle::analyze(&games);
+        let side = self.series.us_side.other();
+        [Half::Top, Half::Bot].map(|h| report.clusters.iter().filter(|_| !report.low_resolution).find(|c| c.side == side && c.start_half == Some(h)).map(|c| around_walls(&c.track, 1)))
     }
 
     /// Read-only: how drafting against `team` would re-weight our composition.
@@ -643,6 +699,29 @@ mod tests {
         assert_eq!(state(e.scenario_inputs_json())["neutral_roles"], json!({"us": 0, "them": 0}));
         assert!(e.draft_next_game("red", "blue").is_ok());
         assert!(e.series_new("hard", 3, "blue", "green").is_err());
+    }
+
+    #[test]
+    fn a_simulated_game_can_be_watched() {
+        let mut e = engine_with_league();
+        e.set_teams("Team Azure", "Red Lynx", true);
+        let plan = serde_json::to_value(scenario_core::Plan { first_gank: scenario_core::plan::GankLane::Top, ..Default::default() }).unwrap();
+        let ask = |e: &mut Engine, which: &str| serde_json::from_str::<Value>(&e.replay_json(&json!({"plan": plan, "which": which, "runs": 300, "seed": 5}).to_string()).unwrap()).unwrap();
+        let r = ask(&mut e, "typical");
+        let rows = |r: &Value, k: &str| r[k]["rows"].as_u64().unwrap() as usize;
+        assert_eq!(e.scene().len(), 20 * (rows(&r, "plan") + rows(&r, "default")));
+        assert_eq!(r["default"]["offset"].as_u64().unwrap() as usize, 20 * rows(&r, "plan"));
+        assert!(e.scene().iter().all(|v| (0.0..=15_000.0).contains(v)));
+        let kinds: Vec<&str> = r["plan"]["events"].as_array().unwrap().iter().map(|x| x["kind"].as_str().unwrap()).collect();
+        assert!(kinds.contains(&"dragon") && kinds.contains(&"our_gank") && kinds.last() == Some(&"end"), "{kinds:?}");
+        assert_eq!(ask(&mut e, "won")["plan"]["win"], true);
+        // The same numbers as the simulation shows.
+        let sim: Value = serde_json::from_str(&e.simulate_json(&json!({"plans": [{"id": "a", "plan": plan}], "runs": 300, "seed": 5}).to_string()).unwrap()).unwrap();
+        assert!((sim["results"][0]["result"]["win_rate"].as_f64().unwrap() * 300.0 - r["won"].as_f64().unwrap()).abs() < 1e-3);
+        // Their jungler walks a scouted way: the first clear is one of the tracks on the Scout map.
+        assert!(e.their_paths().iter().any(|p| p.as_ref().is_some_and(|p| p.len() >= 40)));
+        assert!(e.replay_json("{}").is_err());
+        assert_eq!(e.replay_json(&json!({"plan": scenario_core::Plan::default(), "which": "only_plan"}).to_string()).unwrap(), "null");
     }
 
     #[test]

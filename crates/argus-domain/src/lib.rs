@@ -3,6 +3,7 @@
 
 pub mod adapter;
 pub mod geo;
+pub mod terrain;
 pub mod model;
 pub mod rules;
 

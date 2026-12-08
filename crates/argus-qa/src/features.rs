@@ -231,6 +231,14 @@ fn simulator(i: u64, rng: &mut Rng, _: &Parts, _: &ChampionDb, b: &mut Book) {
     let p = plausible(&r);
     b.check("simulator: results are possible", p.is_ok(), || format!("run {i}: {p:?} {inp:?}"));
     b.check("simulator: the same seed gives the same result", simulate(&inp) == r, || format!("run {i}"));
+    if i.is_multiple_of(10) {
+        use scenario_core::scene::{Which, show};
+        let which = [Which::Typical, Which::Won, Which::Lost, Which::OnlyPlan, Which::OnlyDefault][rng.below(5)];
+        let s = show(&inp, which, &[None, None]);
+        let ok = s.as_ref().is_none_or(|s| [&s.plan, &s.default].into_iter().all(|r| !r.events.is_empty() && r.events.iter().all(|e| e.gold.is_finite() && (0.0..=2100.0).contains(&e.t)) && r.positions.len() == 10 * (r.seconds as usize / 5 + 1) && r.positions.iter().all(|c| (0.0..=15_000.0).contains(&c.x) && (0.0..=15_000.0).contains(&c.y))));
+        b.check("replay: any plan against any opponent can be shown", ok, || format!("run {i}: {which:?} {inp:?}"));
+        b.check("replay: there is a typical game", which != Which::Typical || s.is_some(), || format!("run {i}"));
+    }
     // Requests from the page, some of them damaged.
     let mut v = json!({"plans": [{"id": "a", "plan": inp.plan}, {"id": "b", "plan": Plan::default()}], "runs": 100, "seed": 7, "sensitivity": false});
     let damaged = rng.chance(0.7);

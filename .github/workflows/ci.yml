@@ -60,7 +60,7 @@ jobs:
           python3 -m venv target/venv && target/venv/bin/pip install --quiet pillow
           mkdir -p target/bg-assets && target/venv/bin/python tests/web/make_bg_assets.py target/bg-assets
           failed=0
-          for suite in public robust load session mobile library assist providers flow bg; do
+          for suite in public robust replay load session mobile library assist providers flow bg; do
             echo "::group::$suite"
             node "tests/web/${suite}_e2e.mjs" || { failed=1; echo "::error::browser suite $suite failed"; }
             echo "::endgroup::"

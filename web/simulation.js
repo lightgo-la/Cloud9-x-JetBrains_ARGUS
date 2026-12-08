@@ -2,6 +2,7 @@
 import { A, showError } from "./core.js";
 import { $, esc, keepFocus } from "./dom.js";
 import { t } from "./i18n.js";
+import { initReplay, renderReplay } from "./replay.js";
 import { cloneScenario, generateFromData, inputs, MAX_SIM, scenarios, texts, updateLibrary, valueLabel } from "./scenarios.js";
 
 const SERIES_HEX = ["#338ced", "#e76624", "#00a888"]; // validated categorical slots (dark)
@@ -218,6 +219,7 @@ export function renderSimulation() {
   $("sim-phases").innerHTML = phasesHtml(ss, simOut.phases);
   $("sim-tuning").innerHTML = tuningHtml(ss);
   $("sim-table").innerHTML = tableHtml(ss);
+  renderReplay({ key: simOut.basis, runs: simOut.runs, seed: simOut.seed, inputs: simOut.inputs, plans: ss.filter((s) => !s.baseline).map((s, i) => ({ id: s.id, name: s.name, plan: simOut.plans[i].plan })) });
 }
 
 /** What the AI sees on the Simulation tab. */
@@ -255,6 +257,7 @@ export function simulationReport() {
 }
 
 export function initSimulation() {
+  initReplay();
   $("sim-run").onclick = runSimulation;
   $("sim-empty").onclick = (e) => {
     const fill = e.target.closest("[data-fill]")?.dataset.fill;

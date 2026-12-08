@@ -114,7 +114,7 @@ function reportScouting(team) {
   const idx = JSON.parse(A.compute_tracks(team));
   const view = tracksView();
   const paths = idx.tracks.filter((x) => x.kind === "cluster");
-  const tracks = mainPaths(j.clusters).map((c) => paths[c]).map((x, i) => ({ pts: view.slice(x.offset, x.offset + x.points * 2), color: CLUSTER_HEX[i], width: 4, ticks: true, label: `${t(`${x.side}_side`)}: ${x.label} ×${x.count}` }));
+  const tracks = mainPaths(j.clusters).map((c) => paths[c]).map((x, i) => ({ pts: view.slice(x.offset, x.offset + x.points * 2), color: CLUSTER_HEX[i], width: 4, ticks: true, step: idx.step_s, label: `${t(`${x.side}_side`)}: ${x.label} ×${x.count}` }));
   const maps = [{ src: image({ tracks }), caption: `${t("rep_map_paths")} · ${t("map_marks")}`, legend: tracks.map((x) => ({ color: x.color, label: x.label })) }];
   const heat = JSON.parse(A.compute_ward_heatmap(team, "dragon", 60));
   maps.push({ src: image({ heat: heatView(), peak: heat.peak, ramp: RAMP_BLUE }), caption: t("rep_map_wards"), legend: [] });

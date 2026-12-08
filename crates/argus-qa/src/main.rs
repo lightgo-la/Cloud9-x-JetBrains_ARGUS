@@ -12,6 +12,7 @@ mod plans;
 mod qa;
 mod qc;
 mod real;
+mod scene;
 mod tally;
 
 use argus_sim::Rng;
@@ -125,6 +126,13 @@ fn main() {
                 std::process::exit(2);
             }
         },
+        Some("scene") => match scene::run(&grid::data_dir(args.get(1))) {
+            Ok(ok) => std::process::exit(!ok as i32),
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        },
         Some("real") => match real::run(std::path::Path::new(args.get(1).map(String::as_str).unwrap_or("target/real"))) {
             Ok(ok) => std::process::exit(!ok as i32),
             Err(e) => {
@@ -139,7 +147,7 @@ fn main() {
             qa::trace(run, seed.wrapping_add(run * 104_729), side);
         }
         _ => {
-            eprintln!("usage: argus-qa qc [--runs N] [--seed S] | argus-qa qa [--runs N] [--seed S] | argus-qa real [DIR] | argus-qa grid [DIR] | argus-qa effects [DIR]");
+            eprintln!("usage: argus-qa qc [--runs N] [--seed S] | argus-qa qa [--runs N] [--seed S] | argus-qa real [DIR] | argus-qa grid [DIR] | argus-qa effects [DIR] | argus-qa scene [DIR]");
             std::process::exit(2);
         }
     }

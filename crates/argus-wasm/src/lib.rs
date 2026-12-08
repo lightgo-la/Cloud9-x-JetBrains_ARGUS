@@ -132,6 +132,18 @@ impl Argus {
     pub fn scenario_suggest(&self) -> String {
         self.e.scenario_suggest_json()
     }
+    pub fn map(&self) -> String {
+        engine::Engine::map_json()
+    }
+    pub fn replay(&mut self, request: &str) -> Result<String, JsError> {
+        self.e.replay_json(request).map_err(js)
+    }
+    pub fn scene_ptr(&self) -> *const f32 {
+        self.e.scene().as_ptr()
+    }
+    pub fn scene_len(&self) -> usize {
+        self.e.scene().len()
+    }
     pub fn simulate(&self, request: &str) -> Result<String, JsError> {
         self.e.simulate_json(request).map_err(js)
     }
