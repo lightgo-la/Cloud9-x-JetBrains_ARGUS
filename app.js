@@ -174,7 +174,7 @@ async function boot() {
     let loadRest = null;
     if (!(await loadStored())) loadRest = await loadSamples({ quick: local.get("argus.them") === null });
     await initDraftMeta();
-    initLibrary({ onLoad: loadLibraryGames, showError }); // not awaited: the app works without it
+    initLibrary({ onLoad: loadLibraryGames, onImport: initDraftMeta, showError }); // not awaited: the app works without it
     const hash = new URLSearchParams(location.hash.slice(1));
     // The demo helper below (#draft&auto=12) always starts from an empty draft and does not replace the stored one.
     const demo = hash.has("auto");
