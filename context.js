@@ -1,6 +1,6 @@
 // What the screens hand over: the numbers for AI Assist and the team report.
-import { $, A, adjText, attrNames, champs, heatView, matchup, mmss, pct, ROLES, S, tracksView } from "./core.js";
-import { aggressionText, clusterHex, invadeText, leagueRows, renderMacro, startText, visionText } from "./scout.js";
+import { $, A, adjText, attrNames, champs, CLUSTER_HEX, heatView, matchup, mmss, pct, ROLES, S, tracksView } from "./core.js";
+import { aggressionText, invadeText, leagueRows, mainPaths, renderMacro, startText, visionText } from "./scout.js";
 import { champName, warnText } from "./draft.js";
 import { t } from "./i18n.js";
 import { Minimap, RAMP_BLUE } from "./map.js";
@@ -95,13 +95,14 @@ function reportScouting(team) {
   const p = JSON.parse(A.profile(team)), j = p.jungle, td = p.tendency;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 720;
-  const mini = new Minimap(canvas);
+  const mini = new Minimap(canvas, 430);
   const image = (draw) => { mini.render(draw); return canvas.toDataURL("image/png"); };
   // The buffers in Wasm memory are shared with the map on screen: copy, and let it redraw afterwards.
   const idx = JSON.parse(A.compute_tracks(team));
   const view = tracksView();
-  const tracks = idx.tracks.filter((x) => x.kind === "cluster").slice(0, 3).map((x, i) => ({ pts: view.slice(x.offset, x.offset + x.points * 2), color: clusterHex(i), width: 4, ticks: true, label: `${x.label} ×${x.count}` }));
-  const maps = [{ src: image({ tracks }), caption: t("rep_map_paths"), legend: tracks.map((x) => ({ color: x.color, label: x.label })) }];
+  const paths = idx.tracks.filter((x) => x.kind === "cluster");
+  const tracks = mainPaths(j.clusters).map((c) => paths[c]).map((x, i) => ({ pts: view.slice(x.offset, x.offset + x.points * 2), color: CLUSTER_HEX[i], width: 4, ticks: true, label: `${t(`${x.side}_side`)}: ${x.label} ×${x.count}` }));
+  const maps = [{ src: image({ tracks }), caption: `${t("rep_map_paths")} · ${t("map_marks")}`, legend: tracks.map((x) => ({ color: x.color, label: x.label })) }];
   const heat = JSON.parse(A.compute_ward_heatmap(team, "dragon", 60));
   maps.push({ src: image({ heat: heatView(), peak: heat.peak, ramp: RAMP_BLUE }), caption: t("rep_map_wards"), legend: [] });
 

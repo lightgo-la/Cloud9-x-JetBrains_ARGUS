@@ -2,6 +2,7 @@
 // the analysis currently on screen (built by app.js) and streams the answer from /api/assist.
 import { renderMarkdown, escapeHtml as esc } from "./md.js";
 import { t, getLang } from "./i18n.js";
+import { EXAMPLES } from "./examples.js";
 
 export const QUICK = {
   macro: ["game_plan", "early_counter", "objectives", "late_game", "draft_bridge"],
@@ -13,6 +14,17 @@ const EFFORT_KEY = "argus.assist.effort";
 const OPEN_KEY = "argus.assist.open";
 const $ = (id) => document.getElementById(id);
 export const fmtUsd = (x) => `$${x < 0.1 ? x.toFixed(3) : x.toFixed(2)}`;
+
+/** No ARGUS server answers, as on the public site: nothing can be asked, only the examples shown. */
+export const aiOffline = () => status.state === "offline";
+function setStatus(next) {
+  const before = status.state;
+  status = next;
+  if (before !== next.state) {
+    renderChrome();
+    document.dispatchEvent(new Event("argus:ai-status"));
+  } else renderStatus();
+}
 
 /** The AI service chosen in Settings, for messages. */
 export const providerName = () => status.provider ?? "AI";
@@ -64,7 +76,7 @@ function renderStatus() {
   if (!el) return;
   const map = {
     checking: ["", t("as_status_checking")],
-    offline: ["warn", t("as_status_offline")],
+    offline: ["", t("as_status_offline")],
     nokey: ["warn", t("as_status_nokey", { name: providerName() })],
     ready: ["ok", t("as_status_ready", { name: status.provider ?? "", model: status.model ?? "" })],
   };
@@ -83,15 +95,29 @@ function renderStatus() {
 
 function renderChrome() {
   $("assist-title").textContent = `${t("as_title")} · ${t(`tab_${current}`)}`;
-  $("assist-quick").innerHTML = QUICK[current].map((k) => `<button class="chip" data-q="${k}">${esc(t(`q_${k}`))}</button>`).join("");
+  const off = aiOffline();
+  $("assist-quick").innerHTML = QUICK[current].filter((k) => !off || EXAMPLES[k]).map((k) => `<button class="chip" data-q="${k}">${esc(t(`q_${k}`))}</button>`).join("");
   for (const tab of Object.keys(conv)) $(`assist-msgs-${tab}`).hidden = tab !== current;
   const c = conv[current];
-  $("assist-send").disabled = c.busy;
+  $("assist-send").disabled = c.busy || off;
+  $("assist-input").disabled = off;
+  $("assist-input").placeholder = t(off ? "as_placeholder_off" : "as_placeholder");
+  $("assist-effort").disabled = off;
   $("assist-stop").hidden = !c.busy;
   $("assist-ctx").textContent = c.lastContext ? JSON.stringify(c.lastContext, null, 2) : t("as_ctx_none");
   const empty = !$(`assist-msgs-${current}`).children.length;
-  $("assist-empty").hidden = !empty;
+  $("assist-empty").hidden = !empty && !off;
+  $("assist-empty").textContent = t(off ? "as_empty_off" : "as_empty");
   renderStatus();
+}
+
+/** Without a server: the answer written in advance for the demo matchup, marked as such and not part of any conversation. */
+function showExample(tab, key) {
+  bubble(tab, "user", esc(t(`qp_${key}`)));
+  const out = bubble(tab, "ai example", `<div class="badge">${esc(t("as_example"))}</div><div class="body">${renderMarkdown(EXAMPLES[key][getLang()])}</div><div class="meta">${esc(t("as_example_note"))}</div>`);
+  renderChrome();
+  out.previousElementSibling.scrollIntoView({ block: "nearest" });
+  $(`assist-msgs-${tab}`).scrollTop = out.previousElementSibling.offsetTop - $(`assist-msgs-${tab}`).offsetTop;
 }
 
 // ------------------------------------------------------------------ requests
@@ -169,7 +195,7 @@ async function ask(tab, text) {
       const j = await res.json().catch(() => ({}));
       fail([404, 405, 501].includes(res.status) ? "no_server" : j.kind ?? "other", { message: j.error ?? `HTTP ${res.status}` });
       if (j.kind === "budget") meta.insertAdjacentHTML("beforeend", ` <button type="button" class="ghost small" data-open-settings>⚙ ${esc(t("set_button"))}</button>`);
-      if ([404, 405, 501].includes(res.status)) status = { state: "offline" };
+      if ([404, 405, 501].includes(res.status)) setStatus({ state: "offline" });
       return;
     }
     let finished = false;
@@ -214,7 +240,7 @@ async function ask(tab, text) {
       meta.innerHTML = `<span class="note">${esc(t("as_stopped"))}</span>`;
       if (answer) paint();
     } else {
-      status = { state: "offline" };
+      setStatus({ state: "offline" });
       fail("no_server", { message: e.message });
     }
   } finally {
@@ -233,11 +259,10 @@ export async function refreshStatus() {
     const r = await fetch("/api/assist/status");
     if (!r.ok) throw new Error(String(r.status));
     const j = await r.json();
-    status = !j.available || !j.credentials ? { state: "nokey", model: j.model, provider: j.provider } : { state: "ready", model: j.model, provider: j.provider };
+    setStatus(!j.available || !j.credentials ? { state: "nokey", model: j.model, provider: j.provider } : { state: "ready", model: j.model, provider: j.provider });
   } catch {
-    status = { state: "offline" }; // e.g. served by a plain static server
+    setStatus({ state: "offline" }); // e.g. served by a plain static server
   }
-  renderStatus();
 }
 
 export function setOpen(open) {
@@ -245,6 +270,7 @@ export function setOpen(open) {
   localStorage.setItem(OPEN_KEY, open ? "1" : "0");
   document.querySelectorAll(".assist-toggle").forEach((b) => b.setAttribute("aria-expanded", String(open)));
   if (open) {
+    if (aiOffline()) refreshStatus(); // the server may have been started in the meantime
     renderChrome();
     $("assist-input").focus({ preventScroll: true });
   }
@@ -271,7 +297,9 @@ export function initAssist(opts) {
   });
   $("assist-quick").onclick = (e) => {
     const b = e.target.closest("[data-q]");
-    if (b) ask(current, t(`qp_${b.dataset.q}`));
+    if (!b) return;
+    if (aiOffline()) showExample(current, b.dataset.q);
+    else ask(current, t(`qp_${b.dataset.q}`));
   };
   $("assist-form").onsubmit = (e) => {
     e.preventDefault();

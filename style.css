@@ -216,7 +216,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 /* ---- AI Assist panel (right) ---- */
 #assist { position: fixed; top: 0; right: 0; height: 100vh; width: 420px; max-width: 100vw; z-index: 40; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; background: rgba(20, 20, 20, 0.97); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border-left: 1px solid #3a3a3a; transform: translateX(100%); transition: transform 0.18s ease; visibility: hidden; }
 body.assist-open #assist { transform: none; visibility: visible; }
-@media (min-width: 1500px) { body.assist-open .tab, body.assist-open .top, body.assist-open .matchup, body.assist-open .error { margin-right: 420px; } }
+@media (min-width: 1500px) { body.assist-open .tab, body.assist-open .top, body.assist-open .matchup, body.assist-open .intro, body.assist-open .foot, body.assist-open .error { margin-right: 420px; } }
 .assist-toggle { border-color: var(--s3); }
 .assist-toggle::before { content: "✦ "; color: var(--s3); }
 .as-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
@@ -463,3 +463,19 @@ button.small { font-size: 12px; padding: 1px 7px; }
   input[type=checkbox] { width: 20px; height: 20px; }
   .recs li { padding: 10px; }
 }
+
+/* ---- introduction, demo guide, footer ---- */
+.intro { display: flex; gap: 14px 24px; align-items: center; flex-wrap: wrap; margin: 12px 18px 0; padding: 14px 16px; background: rgba(25, 25, 25, 0.92); border: 1px solid #2f5f92; border-radius: 8px; }
+.intro-text { flex: 1 1 420px; }
+.intro h2 { margin: 0 0 4px; font-size: 16px; text-transform: none; letter-spacing: 0; color: var(--text-primary); }
+.intro p { margin: 0; max-width: 88ch; }
+.intro p.small { margin-top: 4px; }
+.intro-actions { display: flex; gap: 8px; align-items: center; }
+.intro-actions .primary { padding: 8px 14px; }
+.foot { padding: 0 18px 28px; }
+.foot p { margin: 0 0 6px; max-width: 110ch; }
+.foot a, button.link { color: #7db7f5; text-decoration: underline; }
+button.link { background: none; border: 0; padding: 0; }
+.map-panel .legend { min-height: 42px; align-content: flex-start; }
+.empty button { margin-top: 12px; }
+.msg.example .badge { display: inline-block; margin-bottom: 6px; }

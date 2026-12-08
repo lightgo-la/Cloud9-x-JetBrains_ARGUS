@@ -6,6 +6,14 @@
   <!-- Only this site's own code runs, and the page talks to nobody else. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
   <title>ARGUS — Scout · Draft · Plan · Simulate</title>
+  <meta name="description" content="League of Legends coaching tool: scout a team's macro habits, draft against them in a Fearless series, and compare game plans. Runs in the browser on one Rust/Wasm core.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="ARGUS: scout, draft, plan, simulate">
+  <meta property="og:description" content="Scout a League of Legends team's macro habits, draft against them in a Fearless series, and compare game plans.">
+  <meta property="og:url" content="https://lightgo-la.github.io/Cloud9-x-JetBrains_ARGUS/">
+  <meta property="og:image" content="https://lightgo-la.github.io/Cloud9-x-JetBrains_ARGUS/og.png">
+  <meta property="og:image:alt" content="ARGUS scouting screen: jungle paths of a team on a schematic Summoner's Rift">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23191919'/%3E%3Cpath d='M4 16q12-13 24 0q-12 13-24 0z' fill='none' stroke='%23338ced' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23e76624'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
   <!-- Everything the first screen needs, asked for at once instead of one after the other. -->
@@ -19,6 +27,7 @@
   <link rel="modulepreload" href="map.js">
   <link rel="modulepreload" href="scenarios.js">
   <link rel="modulepreload" href="assist.js">
+  <link rel="modulepreload" href="intro.js">
   <link rel="modulepreload" href="settings.js">
   <link rel="modulepreload" href="library.js">
   <link rel="modulepreload" href="store.js">
@@ -82,6 +91,18 @@
     <label class="mu-team them"><span data-i18n="them"></span><select id="g-them"></select></label>
     <p id="tab-hint" class="hint"></p>
     <button id="next-step" class="primary"></button>
+  </section>
+  <!-- First visit: what this is, and a demo that fills every step. During the demo: what to look at. -->
+  <section id="intro" class="intro" aria-labelledby="intro-title" hidden>
+    <div class="intro-text">
+      <h2 id="intro-title"></h2>
+      <p id="intro-body"></p>
+      <p id="intro-data" class="small muted" data-i18n="intro_data"></p>
+    </div>
+    <div class="intro-actions">
+      <button id="intro-demo" class="primary" disabled data-i18n="intro_demo"></button>
+      <button id="intro-close" class="ghost" data-i18n="close"></button>
+    </div>
   </section>
   <div id="error" class="error" role="alert" hidden></div>
 
@@ -230,6 +251,7 @@
           <button id="sc-data"><span data-i18n="sc_data"></span></button>
           <button id="sc-stop" class="ghost" hidden data-i18n="as_stop"></button>
         </div>
+        <p id="sc-ai-off" class="note info small" hidden data-i18n="sc_ai_off"></p>
         <div id="sc-status" class="small" role="status"></div>
       </div>
       <div class="sc-main">
@@ -277,6 +299,11 @@
     </section>
   </main>
 
+  <footer class="foot small muted">
+    <p><button id="intro-open" class="link" data-i18n="foot_about"></button> · <a href="https://github.com/lightgo-la/Cloud9-x-JetBrains_ARGUS" target="_blank" rel="noopener" data-i18n="foot_source"></a> · <span data-i18n="foot_event"></span></p>
+    <p data-i18n="foot_riot"></p>
+  </footer>
+
   <aside id="assist" aria-label="AI Assist">
     <div class="as-head">
       <div><h3 id="assist-title"></h3><div id="assist-status" class="assist-status"></div></div>
@@ -287,7 +314,7 @@
       <button id="assist-clear" class="ghost" data-i18n="as_clear"></button>
     </div>
     <div id="assist-quick" class="chips"></div>
-    <div id="assist-empty" class="as-empty" data-i18n="as_empty"></div>
+    <div id="assist-empty" class="as-empty"></div>
     <div id="assist-msgs-macro" class="as-msgs"></div>
     <div id="assist-msgs-draft" class="as-msgs" hidden></div>
     <div id="assist-msgs-scenarios" class="as-msgs" hidden></div>

@@ -1,15 +1,16 @@
 // The frame around the four steps: navigation, language, event handlers and start-up.
 import { $, A, matchup, ROLES, S, segValue, setSeg, showError, startEngine, updatePerf } from "./core.js";
-import { initDraftMeta, labelDraftMeta, loadFiles, loadLibraryGames, loadSamples, loadStored, onMatchupChange, renderDataMenu, resetToSamples } from "./data.js";
+import { chooseDemoTeams, initDraftMeta, labelDraftMeta, loadFiles, loadLibraryGames, loadSamples, loadStored, onMatchupChange, renderDataMenu, resetToSamples } from "./data.js";
 import { initMap, map, onMapHover, renderMacro } from "./scout.js";
-import { act, applyTeams, mayDiscard, newSeries, renderDraft, renderPool, restoreDiscarded, restoreSeries, setDraft } from "./draft.js";
+import { act, applyTeams, demoDraft, mayDiscard, newSeries, renderDraft, renderPool, restoreDiscarded, restoreSeries, setDraft } from "./draft.js";
 import { assistContext, buildReport } from "./context.js";
 import { applyStatic, getLang, setLang, t } from "./i18n.js";
 import { initBackground, relabelBackground, runHashHooks } from "./bg-ui.js";
 import { _debug as assistDebug, initAssist, onTabChange, refreshStatus as refreshAssistStatus, relabelAssist, setOpen as setAssistOpen } from "./assist.js";
 import { _debug as settingsDebug, initSettings, relabelSettings } from "./settings.js";
-import { _debug as scenarioDebug, initScenarios, renderScenarios, renderSimulation } from "./scenarios.js";
+import { _debug as scenarioDebug, demoPlans, initScenarios, renderScenarios, renderSimulation } from "./scenarios.js";
 import { initLibrary, relabelLibrary } from "./library.js";
+import { enableDemo, initIntro, onIntroTab, relabelIntro } from "./intro.js";
 import { _debug as reportDebug, initReport } from "./report.js";
 
 const STEPS = ["macro", "draft", "scenarios", "simulate"];
@@ -38,6 +39,7 @@ function switchTab(name) {
   if (name === "simulate") renderSimulation();
   renderStepChrome();
   onTabChange(name);
+  onIntroTab(name);
 }
 
 function relabel() {
@@ -54,6 +56,7 @@ function relabel() {
   relabelAssist();
   relabelSettings();
   relabelLibrary();
+  relabelIntro();
   labelDraftMeta();
   updatePerf();
 }
@@ -128,8 +131,25 @@ function wire() {
   $("d-next").onclick = () => act(() => A.draft_next_game($("d-next-side").value));
 }
 
+/** One click fills all four steps: the opponent, a drafted game, plans against them and their comparison. */
+async function fillSteps() {
+  await samplesLoaded;
+  if (!mayDiscard("new_confirm")) return false;
+  chooseDemoTeams();
+  setSeg("m-who", "them");
+  setSeg("m-layer", "paths");
+  onMatchupChange();
+  demoDraft();
+  demoPlans();
+  switchTab("macro");
+  return true;
+}
+let samplesLoaded = Promise.resolve();
+
 async function boot() {
   try {
+    applyStatic();
+    initIntro();
     initBackground(); // not awaited: presets paint immediately, a custom image arrives later
     await startEngine();
     initMap();
@@ -154,9 +174,11 @@ async function boot() {
     for (let i = 0; i < Number(hash.get("auto") || 0) && S.recs?.recs.length; i++) act(() => A.draft_apply(S.recs.recs[0].champ));
     if (hash.has("ko")) { setLang("ko"); relabel(); }
     await runHashHooks(hash);
-    window.__argus = { A, S, assist: assistDebug, assistContext, scenarios: scenarioDebug, settings: settingsDebug, report: reportDebug, switchTab, setAssistOpen }; // for automated checks
+    window.__argus = { A, S, map, assist: assistDebug, assistContext, scenarios: scenarioDebug, settings: settingsDebug, report: reportDebug, switchTab, setAssistOpen }; // for automated checks
     document.body.dataset.usable = "1";
-    await loadRest?.();
+    samplesLoaded = loadRest?.() ?? samplesLoaded;
+    enableDemo(fillSteps);
+    await samplesLoaded;
     document.body.dataset.ready = "1"; // everything has arrived (for automated checks)
   } catch (e) {
     showError(e);
