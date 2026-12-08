@@ -28,6 +28,9 @@ function rampColor(ramp, v) {
 }
 
 export class Minimap {
+  /** Walls, lanes and buildings from the engine (argus-domain/terrain.rs), set once at the start. */
+  static ground = { lanes: [], walls: [], buildings: [] };
+
   /** `shown`: the width in CSS pixels at which the map will be seen, if the canvas itself is not on the page. */
   constructor(canvas, shown = 0) {
     this.shown = shown;
@@ -87,19 +90,44 @@ export class Minimap {
       g.arc(...P(cx, cy), 4300 * u, 0, Math.PI * 2);
       g.fill();
     }
-    // Lanes.
-    g.strokeStyle = "#343434";
-    g.lineCap = "round";
-    g.lineJoin = "round";
-    g.lineWidth = 900 * u;
-    const lane = (pts) => {
+    const trace = (pts) => {
       g.beginPath();
-      pts.forEach(([x, y], i) => (i ? g.lineTo(...P(x, y)) : g.moveTo(...P(x, y))));
-      g.stroke();
+      pts.forEach((c, i) => (i ? g.lineTo(...P(c.x, c.y)) : g.moveTo(...P(c.x, c.y))));
     };
-    lane([[1150, 3600], [1150, 13750], [11300, 13750]]);
-    lane([[3600, 1150], [13750, 1150], [13750, 11300]]);
-    lane([[3300, 3300], [11600, 11600]]);
+    const { lanes, walls, buildings } = Minimap.ground;
+    g.lineCap = g.lineJoin = "round";
+    g.strokeStyle = "#333";
+    g.lineWidth = 900 * u;
+    for (const line of lanes) {
+      trace(line);
+      g.stroke();
+    }
+    // Walls: a wide edge of the same colour rounds the corners, a thin lighter one sets them off.
+    for (const [color, width, fill] of [["#4a4a4a", 170, false], ["#0f0f0f", 110, true]]) {
+      g.strokeStyle = g.fillStyle = color;
+      g.lineWidth = width * u;
+      for (const w of walls) {
+        trace(w);
+        g.closePath();
+        g.stroke();
+        if (fill) g.fill();
+      }
+    }
+    // Buildings: towers as squares, inhibitors as rings, the nexus as a larger one.
+    for (const b of buildings) {
+      const color = b.side === "blue" ? "#4f7fb5" : "#b35a5a", r = 4 * this.k;
+      g.fillStyle = g.strokeStyle = color;
+      for (const c of b.towers) {
+        const [x, y] = P(c.x, c.y);
+        g.fillRect(x - r, y - r, 2 * r, 2 * r);
+      }
+      g.lineWidth = 2 * this.k;
+      for (const [c, size] of [...b.inhibitors.map((c) => [c, 4.5]), [b.nexus, 9]]) {
+        g.beginPath();
+        g.arc(...P(c.x, c.y), size * this.k, 0, Math.PI * 2);
+        g.stroke();
+      }
+    }
     // Camps and pits.
     n.font = `600 ${11.5 * this.k}px system-ui, sans-serif`;
     n.textAlign = "center";
@@ -137,7 +165,7 @@ export class Minimap {
   }
 
   // heat: Float32Array view over Wasm memory (length GRID*GRID, row 0 = top).
-  render({ heat = null, peak = 0, ramp = RAMP_BLUE, tracks = [] } = {}) {
+  render({ heat = null, peak = 0, ramp = RAMP_BLUE, tracks = [], wards = [], rings = [], players = [] } = {}) {
     if (!this.base || this.base.width !== this.w || this.builtFor !== this.k) this.buildBase();
     const g = this.ctx;
     g.drawImage(this.base, 0, 0);
@@ -161,6 +189,59 @@ export class Minimap {
     for (const tr of tracks) this.drawTrack(tr);
     g.drawImage(this.labels, 0, 0);
     for (const tr of tracks) if (tr.ticks) this.drawMinutes(tr);
+    for (const w of wards) this.drawWard(w);
+    for (const r of rings) this.drawRing(r);
+    for (const p of [...players].sort((a, b) => b.dead - a.dead)) this.drawPlayer(p);
+  }
+
+  drawWard({ x, y, color }) {
+    const g = this.ctx, r = 5.5 * this.k, [px, py] = this.toPx(x, y);
+    g.save();
+    g.fillStyle = color;
+    g.strokeStyle = "#111";
+    g.lineWidth = 1.5 * this.k;
+    g.beginPath();
+    g.moveTo(px, py - r);
+    g.lineTo(px + r, py);
+    g.lineTo(px, py + r);
+    g.lineTo(px - r, py);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.restore();
+  }
+
+  /** Something happens here: a ring that grows with its age (-1 just coming, 0 now, 1 over). */
+  drawRing({ x, y, color, age }) {
+    const g = this.ctx, k = this.k, [px, py] = this.toPx(x, y);
+    g.save();
+    g.globalAlpha = 0.9 * (1 - Math.abs(age));
+    g.strokeStyle = color;
+    g.lineWidth = 4 * k;
+    g.beginPath();
+    g.arc(px, py, (age < 0 ? 46 : 46 + 22 * age) * k, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  }
+
+  /** A player: the side's colour, three letters, and a white edge for our own. */
+  drawPlayer({ x, y, color, short, us, dead }) {
+    const g = this.ctx, k = this.k, [px, py] = this.toPx(x, y);
+    g.save();
+    g.globalAlpha = dead ? 0.35 : 1;
+    g.fillStyle = dead ? "#555" : color;
+    g.strokeStyle = us ? "#fff" : "#141414";
+    g.lineWidth = 2 * k;
+    g.beginPath();
+    g.arc(px, py, 11.5 * k, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.font = `700 ${8.5 * k}px system-ui, sans-serif`;
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillStyle = "#0b0b0b";
+    g.fillText(short, px, py + 0.5 * k);
+    g.restore();
   }
 
   drawTrack({ pts, color, width = 2, alpha = 1, ticks = false }) {
@@ -210,16 +291,17 @@ export class Minimap {
     g.restore();
   }
 
-  /** 1, 2, 3: where the path is after that many minutes (a point every 5 s). */
-  drawMinutes({ pts, color }) {
+  /** 1, 2, 3: where the path is after that many minutes. */
+  drawMinutes({ pts, color, step }) {
     const g = this.ctx, k = this.k;
     g.save();
     g.font = `700 ${11 * k}px system-ui, sans-serif`;
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineWidth = 2 * k;
-    for (let m = 1; 12 * m < pts.length / 2 - 1; m++) {
-      const [x, y] = this.toPx(pts[24 * m], pts[24 * m + 1]);
+    const minute = 60 / step;
+    for (let m = 1; minute * m < pts.length / 2 - 1; m++) {
+      const [x, y] = this.toPx(pts[2 * minute * m], pts[2 * minute * m + 1]);
       g.fillStyle = "#191919";
       g.strokeStyle = color;
       g.beginPath();

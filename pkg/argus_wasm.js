@@ -360,6 +360,21 @@ export class Argus {
     /**
      * @returns {string}
      */
+    map() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.argus_map(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {string}
+     */
     matches() {
         let deferred1_0;
         let deferred1_1;
@@ -427,6 +442,30 @@ export class Argus {
         }
     }
     /**
+     * @param {string} request
+     * @returns {string}
+     */
+    replay(request) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const ptr0 = passStringToWasm0(request, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            const len0 = WASM_VECTOR_LEN;
+            const ret = wasm.argus_replay(this.__wbg_ptr, ptr0, len0);
+            var ptr2 = ret[0];
+            var len2 = ret[1];
+            if (ret[3]) {
+                ptr2 = 0; len2 = 0;
+                throw takeFromExternrefTable0(ret[2]);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
      * @returns {string}
      */
     scenario_inputs() {
@@ -455,6 +494,20 @@ export class Argus {
         } finally {
             wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
         }
+    }
+    /**
+     * @returns {number}
+     */
+    scene_len() {
+        const ret = wasm.argus_scene_len(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * @returns {number}
+     */
+    scene_ptr() {
+        const ret = wasm.argus_scene_ptr(this.__wbg_ptr);
+        return ret >>> 0;
     }
     /**
      * @param {string} mode

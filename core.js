@@ -2,6 +2,7 @@
 import init, { Argus } from "./pkg/argus_wasm.js";
 import { $, esc, mmss } from "./dom.js";
 import { t } from "./i18n.js";
+import { Minimap } from "./map.js";
 
 export { $, esc, mmss };
 
@@ -27,6 +28,7 @@ export const S = {
 export async function startEngine() {
   wasm = await init();
   A = new Argus();
+  Minimap.ground = JSON.parse(A.map());
   refreshChampions();
 }
 

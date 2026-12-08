@@ -28,6 +28,7 @@
   <link rel="modulepreload" href="map.js">
   <link rel="modulepreload" href="scenarios.js">
   <link rel="modulepreload" href="simulation.js">
+  <link rel="modulepreload" href="replay.js">
   <link rel="modulepreload" href="assist.js">
   <link rel="modulepreload" href="intro.js">
   <link rel="modulepreload" href="examples.js">
@@ -295,6 +296,32 @@
         <div id="sim-empty" class="empty"></div>
         <div id="sim-results" hidden>
           <div id="sim-cards" class="sim-cards"></div>
+          <div class="panel" id="sim-replay">
+            <h2 data-i18n="rp_title"></h2>
+            <p class="note info small" data-i18n="rp_note"></p>
+            <div class="row">
+              <label><span data-i18n="rp_plan"></span><select id="rp-plan"></select></label>
+              <label><span data-i18n="rp_which"></span><select id="rp-which"></select></label>
+              <label class="check"><input id="rp-compare" type="checkbox" checked><span data-i18n="rp_compare"></span></label>
+            </div>
+            <p id="rp-none" class="muted small" hidden data-i18n="rp_none"></p>
+            <div id="rp-body">
+              <p id="rp-about" class="muted small"></p>
+              <div id="rp-stage" class="rp-stage">
+                <figure id="rp-fig-0"><figcaption><b id="rp-title-0"></b><span id="rp-gold-0" class="rp-gold"></span></figcaption><p id="rp-score-0" class="rp-score small"></p><canvas id="rp-map-0" role="img" data-i18n-label="al_replay"></canvas><p id="rp-now-0" class="rp-now" role="status"></p></figure>
+                <figure id="rp-fig-1"><figcaption><b data-i18n="sim_baseline"></b><span id="rp-gold-1" class="rp-gold"></span></figcaption><p id="rp-score-1" class="rp-score small"></p><canvas id="rp-map-1" role="img" data-i18n-label="al_replay"></canvas><p id="rp-now-1" class="rp-now"></p></figure>
+              </div>
+              <div class="rp-bar">
+                <button id="rp-play" class="primary"></button>
+                <span id="rp-time" class="rp-time">0:00</span>
+                <div class="rp-line"><input id="rp-range" type="range" min="0" value="0" step="1" data-i18n-label="rp_position"><div id="rp-marks" class="rp-marks" aria-hidden="true"></div></div>
+                <label><span data-i18n="rp_speed"></span><select id="rp-speed"></select></label>
+              </div>
+              <div id="rp-who" class="legend"></div>
+              <p class="muted small" data-i18n="rp_legend"></p>
+              <details open><summary data-i18n="rp_events"></summary><div id="rp-events" class="rp-events"></div></details>
+            </div>
+          </div>
           <div class="panel"><h2 data-i18n="sim_gold"></h2><div id="sim-chart" class="chart"></div><div id="sim-legend" class="legend"></div></div>
           <div class="sim-two">
             <div class="panel"><h2 data-i18n="sim_phases"></h2><div id="sim-phases"></div></div>

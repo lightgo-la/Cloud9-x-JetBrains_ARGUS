@@ -11,6 +11,7 @@ import { _debug as assistDebug, initAssist, onTabChange, refreshStatus as refres
 import { _debug as settingsDebug, initSettings, relabelSettings } from "./settings.js";
 import { _debug as scenarioDebug, demoPlans, initScenarios, renderScenarios } from "./scenarios.js";
 import { initSimulation, renderSimulation } from "./simulation.js";
+import { _debug as replayDebug } from "./replay.js";
 import { initLibrary, relabelLibrary } from "./library.js";
 import { enableDemo, initIntro, onIntroTab, relabelIntro, startDemo } from "./intro.js";
 import { _debug as reportDebug, initReport } from "./report.js";
@@ -184,7 +185,7 @@ async function boot() {
     for (let i = 0; i < Number(hash.get("auto") || 0) && S.recs?.recs.length; i++) act(() => A.draft_apply(S.recs.recs[0].champ));
     if (hash.has("ko")) { setLang("ko"); relabel(); }
     await runHashHooks(hash);
-    window.__argus = { A, S, map, assist: assistDebug, assistContext, scenarios: scenarioDebug, settings: settingsDebug, report: reportDebug, switchTab, setAssistOpen }; // for automated checks
+    window.__argus = { A, S, map, assist: assistDebug, assistContext, scenarios: scenarioDebug, replay: replayDebug, settings: settingsDebug, report: reportDebug, switchTab, setAssistOpen }; // for automated checks
     document.body.dataset.usable = "1";
     samplesLoaded = loadRest?.() ?? samplesLoaded;
     enableDemo(fillSteps);
