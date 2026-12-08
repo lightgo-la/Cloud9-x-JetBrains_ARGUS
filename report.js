@@ -38,7 +38,7 @@ export function reportHtml(d) {
        <div class="maps">${d.scouting.maps.map((m) => `<figure><img src="${esc(m.src)}" alt="${esc(m.caption)}"><figcaption>${esc(m.caption)}${m.legend.length ? `<br>${m.legend.map((l) => `<span class="swatch" style="background:${esc(l.color)}"></span>${esc(l.label)}`).join(" &nbsp; ")}` : ""}</figcaption></figure>`).join("")}</div>
        ${d.scouting.league ? `<h3>${esc(d.scouting.league.title)}</h3>${table(["", "", "", ""], d.scouting.league.rows)}<p class="muted small">${esc(d.scouting.league.note)}</p>` : ""}
        <h3>${esc(t("formation"))}</h3>${table(d.scouting.formation.map((x) => x[0]), [d.scouting.formation.map((x) => x[1])])}
-       <h3>${esc(t("rep_pool"))}</h3>${table([t("rep_role"), t("rep_champions")], d.scouting.pool)}
+       <h3>${esc(t("rep_pool"))}</h3>${table([t("rep_role"), t("rep_player"), t("rep_champions")], d.scouting.pool)}
        <h3>${esc(t("per_game"))}</h3>${table(d.scouting.games.head, d.scouting.games.rows)}
        ${list(t("implications"), d.scouting.implications)}`
     : `<p class="muted">${esc(t("rep_no_opponent"))}</p>`;

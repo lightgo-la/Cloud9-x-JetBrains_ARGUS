@@ -129,6 +129,7 @@ function wire() {
   $("d-apply-top").onclick = () => S.recs?.recs.length && act(() => A.draft_apply(S.recs.recs[0].champ));
   $("d-auto").onchange = () => setDraft(A.draft_state());
   $("d-search").oninput = renderPool;
+  $("d-played-them").open = !matchMedia("(max-width: 760px)").matches; // on a phone the recommendations come first
   $("d-undo").onclick = () => act(undo);
   $("d-skip").onclick = () => act(() => A.draft_skip_ban());
   $("d-reset").onclick = () => mayDiscard("reset_game_confirm") && act(() => A.draft_reset());

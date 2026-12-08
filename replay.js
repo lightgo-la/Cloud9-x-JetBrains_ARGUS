@@ -2,12 +2,12 @@
 // The engine says what happens and where everybody walks (scenario-core/scene.rs); this module plays it.
 import { A, showError, wasm } from "./core.js";
 import { $, esc, keepFocus, mmss } from "./dom.js";
+import { champTextOf, ROLES } from "./champions.js";
 import { t } from "./i18n.js";
 import { Minimap } from "./map.js";
 
 const WHICH = ["typical", "won", "lost", "only_plan", "only_default"];
 const HEX = { blue: "#338ced", red: "#eb6263" };
-const ROLES = ["top", "jungle", "mid", "bot", "support"];
 /** Highlights: slow around an event (seconds before and after it), fast in between. Game seconds per second. */
 const AUTO = { before: 16, after: 9, slow: 9, fast: 75 };
 
@@ -45,8 +45,10 @@ function players() {
   const i = input.inputs;
   const of = (picks, side, us) => ROLES.map((role) => {
     const picked = picks.find((p) => p.role === role)?.champion;
-    const name = picked ?? t(role);
-    return { name, picked, short: name.replace(/[^\p{L}]/gu, "").slice(0, 3), role, side, us };
+    const name = picked ? champTextOf(picked) : t(role);
+    const letters = name.replace(/[^\p{L}]/gu, "");
+    const short = letters.slice(0, /[가-힣]/.test(letters) ? 2 : 3); // Korean letters are wider
+    return { name, picked, short, role, side, us };
   });
   const other = i.our_side === "blue" ? "red" : "blue";
   return [...of(i.our_picks, i.our_side, true), ...of(i.their_picks, other, false)];
@@ -189,7 +191,7 @@ export function renderReplay(next) {
   stages = [show.plan, show.default].slice(0, picked.compare ? 2 : 1).map((replay, k) => ({ replay, map: maps[k] }));
   $("rp-range").max = String(Math.round(length()));
   $("rp-marks").innerHTML = show.plan.events.map((e) => `<i class="${e.us ? "up" : "down"}" style="left:${(e.t / length()) * 100}%"></i>`).join("");
-  $("rp-who").innerHTML = [0, 5].map((from) => players().slice(from, from + 5)).map((team) => `<span><i class="dot ${team[0].side}"></i><b>${esc(t(team[0].us ? "us" : "them"))}</b> ${team.map((p) => `${esc(p.short)} = ${esc(p.name)}${p.picked ? ` <span class="muted">${esc(t(p.role))}</span>` : ""}`).join(", ")}</span>`).join("");
+  $("rp-who").innerHTML = [0, 5].map((from) => players().slice(from, from + 5)).map((team) => `<span><i class="dot ${team[0].side}"></i><b>${esc(t(team[0].us ? "us" : "them"))}</b> ${team.map((p) => `${p.short === p.name ? "" : `${esc(p.short)} = `}${esc(p.name)}${p.picked ? ` <span class="muted">${esc(t(p.role))}</span>` : ""}`).join(", ")}</span>`).join("");
   $("rp-events").innerHTML = tableHtml(name);
   labelPlay();
   time = Math.min(time, length());

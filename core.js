@@ -3,15 +3,15 @@ import init, { Argus } from "./pkg/argus_wasm.js";
 import { $, esc, mmss } from "./dom.js";
 import { t } from "./i18n.js";
 import { Minimap } from "./map.js";
+import { ROLES, setChampions } from "./champions.js";
 
-export { $, esc, mmss };
+export { $, esc, mmss, ROLES };
 
 export const pct = (x) => `${Math.round((x || 0) * 100)}%`;
 export const fmt = (x, d = 1) => (x ?? 0).toFixed(d);
 export const CLUSTER_HEX = ["#338ced", "#e76624", "#00a888"];
 export const OTHER_HEX = "#6b6b6b";
 export const MAX_PATHS = 5; // path clusters drawn on the map
-export const ROLES = ["top", "jungle", "mid", "bot", "support"];
 
 // The engine. Set once at the start; the other modules see the current values.
 export let wasm, A;
@@ -35,6 +35,7 @@ export async function startEngine() {
 /** The champion table. Its roles change with the professional statistics. */
 export function refreshChampions() {
   ({ champions: champs, attrs: attrNames } = JSON.parse(A.champions()));
+  setChampions(champs);
 }
 
 // ---------------------------------------------------------------- helpers

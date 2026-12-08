@@ -161,6 +161,25 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .chips { display: flex; gap: 4px; flex-wrap: wrap; }
 .chips button { padding: 3px 9px; font-size: 12px; background: transparent; }
 .chips button.on { background: var(--surface-2); border-color: #666; }
+/* Which champions a team has played */
+.played { display: grid; grid-template-columns: 96px 1fr; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.played:last-child { border-bottom: 0; }
+.played .role .muted { display: block; font-size: 12px; overflow-wrap: anywhere; }
+.played .list { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--text-secondary); }
+.played .often { color: var(--text-primary); }
+.played .gone { color: var(--text-secondary); opacity: .7; }
+.played-box { margin-top: 12px; }
+.played-box > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
+.recs .sub.by { color: var(--text-primary); }
+.champ .used-1 { padding-right: 18px; }
+.champ .used-2 { padding-right: 37px; }
+.champ .used { position: absolute; right: 5px; bottom: 4px; display: flex; gap: 3px; }
+.champ .used span, .pool-key .them, .pool-key .us { min-width: 16px; padding: 0 3px; border-radius: 3px; text-align: center; font-size: 11px; line-height: 15px; color: #141414; font-weight: 700; }
+.champ .used .them, .pool-key .them { background: var(--s2); }
+.champ .used .us, .pool-key .us { background: var(--s3); }
+.pool-key { margin: 8px 0 0; }
+.pool-key .them, .pool-key .us { display: inline-block; margin-right: 5px; }
+.pool-key .us { margin-left: 10px; }
 .recs { list-style: none; margin: 8px 0 0; padding: 0; }
 .recs li { padding: 6px; border: 1px solid var(--line); border-radius: 4px; margin-bottom: 6px; cursor: pointer; }
 .recs li:hover { border-color: #666; }

@@ -1,5 +1,6 @@
 // Step 3: strategy scenarios, from AI or from the data. They are simulated in simulation.js.
 import { A, matchup } from "./core.js";
+import { champTextOf, withKoreanNames } from "./champions.js";
 import { t, getLang } from "./i18n.js";
 import { $, esc, keepFocus, local, mmss, sseEvents } from "./dom.js";
 import { currentResults, forgetResults, pct, pp, renderSimulation, runSimulation, simulationReport } from "./simulation.js";
@@ -113,7 +114,7 @@ export function inputs() {
 function inputsHtml(inp) {
   if (!inp) return "";
   const o = inp.opponent;
-  const picks = (list) => (list.length ? list.map((p) => `${esc(p.champion)} <span class="muted">${t(p.role)}</span>`).join(", ") : `<span class="muted">${t("sc_no_picks")}</span>`);
+  const picks = (list) => (list.length ? list.map((p) => `${esc(champTextOf(p.champion))} <span class="muted">${t(p.role)}</span>`).join(", ") : `<span class="muted">${t("sc_no_picks")}</span>`);
   const notes = [];
   if (!inp.opponent_team) notes.push(t("sc_no_opponent"));
   if (o && !o.ganks_reliable) notes.push(t("gank_unreliable"));
@@ -131,7 +132,7 @@ function inputsHtml(inp) {
 /** What the AI scenario generator sees. */
 export function scenarioAIContext() {
   const inp = inputs();
-  return { matchup: matchup(), simulator_inputs: inp, existing_scenarios: lib.slice(0, 6).map((s) => ({ title: texts(s).title, plan: s.plan })) };
+  return withKoreanNames({ matchup: matchup(), simulator_inputs: inp, existing_scenarios: lib.slice(0, 6).map((s) => ({ title: texts(s).title, plan: s.plan })) });
 }
 
 // ------------------------------------------------------------------ generation
