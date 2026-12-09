@@ -91,6 +91,15 @@ button:focus-visible, [role=button]:focus-visible, select:focus-visible, input:f
 .error { margin: 8px 18px; padding: 8px 12px; border: 1px solid var(--critical); border-radius: var(--radius); }
 .error::before { content: "✕ "; color: var(--critical); font-weight: 700; }
 
+/* Until the first screen is drawn. The animation shows the page anyway if the script never gets that far. */
+html.booting body > :not(.boot) { visibility: hidden; animation: argus-reveal 0s 6s forwards; }
+@keyframes argus-reveal { to { visibility: visible; } }
+.boot { display: none; }
+html.booting .boot { display: grid; position: fixed; inset: 0; place-items: center; color: var(--text-secondary); font-weight: 700; letter-spacing: .3em; font-size: 15px; }
+.noscript { margin: 40px 18px; font-size: 15px; }
+.skip { position: absolute; left: 8px; top: -60px; z-index: 50; padding: 8px 12px; background: var(--surface-1); border: 1px solid var(--text-primary); border-radius: 6px; color: var(--text-primary); }
+.skip:focus { top: 8px; }
+#content:focus { outline: none; }
 .tab { display: none; padding: 12px 18px 40px; }
 .tab.on { display: block; }
 .controls { margin-bottom: 12px; }

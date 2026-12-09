@@ -79,7 +79,7 @@ const STR = {
     // draft
     series: "Series", mode: "Fearless", hard: "Hard", soft: "Soft", off: "Off", best_of: "Best of", our_side: "Our side",
     us: "Us", them: "Opponent", link: "Use macro scouting in draft (closed loop)", new_series: "New series",
-    search: "Search champion…", role_all: "All roles", top: "Top", jungle: "Jungle", mid: "Mid", bot: "Bot", support: "Support",
+    skip: "Skip to the content", search_label: "Search champions", search: "Search champion…", role_all: "All roles", top: "Top", jungle: "Jungle", mid: "Mid", bot: "Bot", support: "Support",
     ban: "Ban", pick: "Pick", turn: "Game {g}/{bo} · step {s}/20 · {who} {act}", turn_done: "Game {g}/{bo} · draft complete",
     our_turn: "our", their_turn: "opponent", undo: "Undo", skip_ban: "Skip ban", reset_game: "Reset game",
     next_game: "Next game", next_side: "Our side next game", series_over: "Series complete",
@@ -356,7 +356,7 @@ const STR = {
     games_n: "{n}경기",
     series: "시리즈", mode: "피어리스", hard: "하드", soft: "소프트", off: "끔", best_of: "다전제", our_side: "우리 진영",
     us: "우리 팀", them: "상대 팀", link: "드래프트에 매크로 스카우팅 반영 (폐루프)", new_series: "새 시리즈",
-    search: "챔피언 검색 (한글, 초성, 영어)", role_all: "모든 역할", top: "탑", jungle: "정글", mid: "미드", bot: "원딜", support: "서포터",
+    skip: "본문으로 바로 가기", search_label: "챔피언 검색", search: "챔피언 검색 (한글, 초성, 영어)", role_all: "모든 역할", top: "탑", jungle: "정글", mid: "미드", bot: "원딜", support: "서포터",
     ban: "밴", pick: "픽", turn: "{g}/{bo}세트 · {s}/20단계 · {who} {act}", turn_done: "{g}/{bo}세트 · 드래프트 완료",
     our_turn: "우리", their_turn: "상대", undo: "되돌리기", skip_ban: "밴 건너뛰기", reset_game: "세트 초기화",
     next_game: "다음 세트", next_side: "다음 세트 우리 진영", series_over: "시리즈 종료",
