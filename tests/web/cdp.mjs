@@ -66,7 +66,8 @@ export async function launchEdge({ port, profile, size = "1680,1000" }) {
   const dir = path.resolve(ROOT, profile);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(SHOTS, { recursive: true });
-  const edge = spawn(EDGE, ["--headless=new", "--disable-gpu", `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, `--window-size=${size}`, "about:blank"], { stdio: "ignore" });
+  const edge = spawn(EDGE, ["--headless=new", "--disable-gpu", "--lang=en-US",
+    `--remote-debugging-port=${port}`, `--user-data-dir=${dir}`, `--window-size=${size}`, "about:blank"], { stdio: "ignore" });
   let exited = null;
   edge.on("exit", (c) => (exited = c));
   let page = null;
@@ -137,7 +138,12 @@ export async function launchEdge({ port, profile, size = "1680,1000" }) {
     await send("Page.navigate", { url });
     return until(`document.body.dataset.ready === "1"`, 30000);
   }
+  // The page starts in the browser's language and the checks expect English. Edge adds the languages of the pages it has shown to its
+  // own list, so after a Korean page the next would start in Korean: every page sees English unless a check lifts this.
+  const { identifier: pinned } = await send("Page.addScriptToEvaluateOnNewDocument", { source: `for (const [k, v] of [["language", "en-US"], ["languages", Object.freeze(["en-US", "en"])]]) Object.defineProperty(Navigator.prototype, k, { get: () => v, configurable: true });` });
   return {
+    /** The browser's own languages again, for a check of them. */
+    unpinLanguage: () => send("Page.removeScriptToEvaluateOnNewDocument", { identifier: pinned }),
     send,
     ev,
     call,

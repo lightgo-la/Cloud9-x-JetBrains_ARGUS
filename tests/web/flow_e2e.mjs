@@ -54,13 +54,13 @@ try {
     const top = S.recs.recs.map((r) => r.champ).find((id) => count("them", id));
     return {
       games: d.played.them.games, struck: document.querySelectorAll("#d-played-them-list s").length, gone: d.played.them.pool.filter((c) => gone.has(c.champ)).length,
-      roles: document.querySelectorAll("#d-played-them-list .played").length, scout: document.querySelectorAll("#m-played .list span").length, pool: S.profile.champion_pool.length,
+      roles: document.querySelectorAll("#d-played-them-list .played:not(.bans)").length, players: d.played.them.roster.length, scout: document.querySelectorAll("#m-played .list span").length, pool: S.profile.champion_pool.length,
       why: top == null ? "" : document.querySelector(`#d-recs li[data-id="${top}"] .by`).textContent, n: count("them", top),
       badges: [...document.querySelectorAll("#d-pool .champ")].every((b) => (b.querySelector(".used .them")?.textContent ?? "0") === String(count("them", Number(b.dataset.id)))),
     };
   });
   check("scout lists every champion the team has played", played.scout === played.pool && played.pool > 5);
-  check("draft lists them by role and strikes out what is gone", played.roles === 5 && played.struck === played.gone && played.gone > 0, JSON.stringify(played));
+  check("draft lists them by role and strikes out what is gone", played.roles === played.players && played.players >= 5 && played.struck === played.gone && played.gone > 0, JSON.stringify(played));
   check("a recommendation says how often the opponent plays it", played.why.includes(`opponent ${played.n} of ${played.games}`), played.why);
   check("the champion list shows the same numbers", played.badges);
   const type = (q) => ev(`(() => { const i = document.getElementById("d-search"); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event("input")); return [...document.querySelectorAll("#d-pool .champ")].map((b) => b.firstChild.textContent.trim()).join(); })()`);

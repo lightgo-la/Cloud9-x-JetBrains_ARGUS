@@ -62,6 +62,11 @@ try {
   check("the footer links the source and carries the Riot notice", (await ev(`document.querySelector(".foot a").href`)).startsWith("https://github.com/") && /isn't endorsed by Riot Games/.test(await ev(`document.querySelector(".foot").textContent`)));
   check("preview for shared links: description and an image that exists", await ev(`(async () => { const m = (p) => document.querySelector(\`meta[property="\${p}"]\`).content; const r = await fetch(m("og:image").split("/").pop()); const b = await createImageBitmap(await r.blob()); return document.querySelector('meta[name="description"]').content.length > 50 && b.width === 1200 && b.height === 630 })()`));
 
+  // The samples have a schedule: dates, results and a new top laner of Red Lynx.
+  const sched = await ev(`(() => { const rows = [...document.querySelectorAll("#m-table tbody tr")].map((r) => [...r.cells].map((c) => c.textContent)); return { rows: rows.length, first: rows[0], former: [...document.querySelectorAll("#m-played .former")].map((e) => e.textContent) }; })()`);
+  check("the sample games have a date, an opponent and a result", sched.rows === 16 && /^2026-\d\d-\d\d$/.test(sched.first[0]) && ["Team Azure", "Stormbreak"].includes(sched.first[1]) && /^(Won|Lost)$/.test(sched.first[2]), JSON.stringify(sched.first));
+  check("... and a player who has left is told apart", sched.former.length === 1 && /^Tusk10 games · not in the last 5 games/.test(sched.former[0]), sched.former.join());
+
   // The map stresses one path per side.
   check("map legend names one path per side", await ev(`(() => { const s = [...document.querySelectorAll("#map-legend span")].map(e => e.textContent); return s.filter(x => x.startsWith("Blue side:")).length === 1 && s.filter(x => x.startsWith("Red side:")).length === 1 })()`), await text("map-legend"));
   await ev(`(document.querySelectorAll(".cluster")[3].focus(), true)`);
@@ -191,6 +196,15 @@ try {
   const size = () => ev(`(() => { const c = document.getElementById("map"); return parseFloat(getComputedStyle(c).width) / c.width * window.__argus.map.k * 11.5 })()`);
   check("phone: names on the map stay readable", (await until(`window.__argus.map.builtFor === window.__argus.map.k`)) && (await size()) >= 9, `${(await size()).toFixed(1)} px`);
   await shot("public-phone.png");
+  // A Korean browser gets Korean on its first visit; the choice of the visitor counts after that.
+  await browser.unpinLanguage();
+  await send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36", acceptLanguage: "ko-KR,ko;q=0.9" });
+  await ev(`(localStorage.removeItem("argus.lang"), true)`);
+  await open(url);
+  check("a Korean browser starts in Korean", (await ev(`document.documentElement.lang`)) === "ko" && /스카우팅/.test(await ev(`document.querySelector('[data-tab="macro"]').textContent`)));
+  await click("#lang");
+  await open(url);
+  check("... until the visitor chooses English", (await ev(`document.documentElement.lang`)) === "en");
   check("no console errors", browser.consoleErrors.length === 0, browser.consoleErrors.join(" | "));
 } catch (e) {
   check("test ran to the end", false, e.stack);

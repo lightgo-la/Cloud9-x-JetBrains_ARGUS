@@ -1,6 +1,6 @@
 // Step 2, Draft: the Fearless series, champion pool, recommendations and both compositions.
 import { $, A, adjText, champs, clearError, esc, fmt, matchup, pct, S, showError, stackBar } from "./core.js";
-import { champText, findsChampion, gamesWith, playedHtml, sortChampions } from "./champions.js";
+import { bansHtml, champText, findsChampion, gamesWith, playedHtml, sortChampions } from "./champions.js";
 import { keepFocus, local } from "./dom.js";
 import { t } from "./i18n.js";
 import { discardedSeries, keepDiscarded, saveSeries, storedSeries } from "./store.js";
@@ -136,7 +136,7 @@ function renderPlayed() {
     const p = d.played[who], team = d[`${who}_team`];
     $(`d-played-${who}`).hidden = !p.games;
     $(`d-played-${who}-title`).textContent = t("pl_title", { team: team ?? t(who), n: p.games });
-    $(`d-played-${who}-list`).innerHTML = playedHtml(p, new Set([...taken, ...d.locked[who]]));
+    $(`d-played-${who}-list`).innerHTML = playedHtml(p, new Set([...taken, ...d.locked[who]])) + bansHtml(p);
   }
 }
 

@@ -17,6 +17,7 @@ const STR = {
     rep_head: "{us} vs {them}", rep_sub: "{date} · {n} scouted games of {them}", rep_scouting: "Scouting: {them}", rep_draft: "Draft", rep_plans: "Game plans", rep_sim: "Simulation",
     rep_pool: "Champions played", rep_role: "Role", rep_player: "Player", rep_champions: "Champions and games",
     pl_title: "Champions of {team} ({n} games)", pl_gone: "Not available in this game", pl_by: "Played: {list}", pl_by_them: "opponent {n} of {of}", pl_by_us: "us {n} of {of}", pl_now: "{n} by present players", pl_former: "not in the last 5 games",
+    bans_by: "Their bans ({n} drafts)", bans_against: "Banned against them", rep_bans: "Bans",
     pl_key_them: "games of the opponent with it", pl_key_us: "our games with it", search_none: "No champion found.", rep_warnings: "Composition warnings",
     rep_map_paths: "Jungle paths 0:00–4:00", rep_map_wards: "Wards in the 60 s before dragon spawns",
     rep_no_opponent: "No opponent selected.", rep_no_draft: "The draft has not started.", rep_no_plans: "No game plan for this matchup yet.", rep_no_sim: "No simulation for this matchup yet.",
@@ -295,6 +296,7 @@ const STR = {
     rep_head: "{us} vs {them}", rep_sub: "{date} · {them} 스카우팅 {n}경기", rep_scouting: "스카우팅: {them}", rep_draft: "드래프트", rep_plans: "게임 플랜", rep_sim: "시뮬레이션",
     rep_pool: "사용한 챔피언", rep_role: "포지션", rep_player: "선수", rep_champions: "챔피언과 경기 수",
     pl_title: "{team} 챔피언 기록 ({n}경기)", pl_gone: "이번 세트에는 쓸 수 없음", pl_by: "사용한 경기: {list}", pl_by_them: "상대 {of}경기 중 {n}", pl_by_us: "우리 {of}경기 중 {n}", pl_now: "현재 선수 {n}", pl_former: "최근 5경기 결장",
+    bans_by: "이 팀의 밴 ({n}경기)", bans_against: "상대가 이 팀에게 한 밴", rep_bans: "밴",
     pl_key_them: "상대가 쓴 경기 수", pl_key_us: "우리가 쓴 경기 수", search_none: "찾는 챔피언이 없습니다.", rep_warnings: "조합 경고",
     rep_map_paths: "정글 동선 0:00–4:00", rep_map_wards: "드래곤 생성 전 60초 와드",
     rep_no_opponent: "상대 팀이 선택되지 않았습니다.", rep_no_draft: "드래프트를 아직 시작하지 않았습니다.", rep_no_plans: "이 대진의 게임 플랜이 아직 없습니다.", rep_no_sim: "이 대진의 시뮬레이션이 아직 없습니다.",
@@ -559,7 +561,9 @@ const STR = {
   },
 };
 
-let lang = local.get("argus.lang") || "en";
+/** The page speaks Korean to a browser that prefers it, until the visitor chooses. */
+const browserLang = () => (typeof navigator !== "undefined" && [...(navigator.languages ?? []), navigator.language].some((l) => /^ko(-|$)/i.test(l ?? "")) ? "ko" : "en");
+let lang = local.get("argus.lang") || browserLang();
 
 export function getLang() { return lang; }
 export function setLang(l) { lang = STR[l] ? l : "en"; local.set("argus.lang", lang); }

@@ -44,7 +44,8 @@ jobs:
           key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: rust-${{ runner.os }}-
       - name: wasm-bindgen
-        run: '[ "$(wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen $BINDGEN" ] || cargo install wasm-bindgen-cli --version "$BINDGEN" --locked --force
+        run: |
+          [ "$(wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen $BINDGEN" ] || cargo install wasm-bindgen-cli --version "$BINDGEN" --locked --force
 
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings

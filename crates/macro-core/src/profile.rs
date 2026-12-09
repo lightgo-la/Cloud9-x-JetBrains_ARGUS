@@ -56,6 +56,13 @@ pub struct ChampionUse {
     pub games: usize,
 }
 
+/// How often a team banned a champion, or had it banned against it.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct BanUse {
+    pub champion: String,
+    pub games: usize,
+}
+
 /// Somebody who has missed this many games in a row is shown as a former player.
 pub const RECENT_GAMES: usize = 5;
 
@@ -83,6 +90,11 @@ pub struct TeamProfile {
     pub champion_pool: Vec<ChampionUse>,
     /// By role, present players first.
     pub roster: Vec<PlayerUse>,
+    /// Games whose draft is known (GRID records it; Riot files and the samples do not).
+    pub drafts: usize,
+    /// Champions the team banned, most often first; and those its opponents banned against it.
+    pub bans: Vec<BanUse>,
+    pub bans_against: Vec<BanUse>,
     /// Season(s) the team is compared with, e.g. `2026` or `2025/2026`; `None` for games of unknown patches (synthetic ones).
     pub league_season: Option<String>,
     pub vs_league: Vec<Place>,
@@ -225,6 +237,20 @@ pub fn team_profile(matches: &[MatchTimeline], team: &str) -> Option<TeamProfile
         }
     }
     pool.sort_by(|a, b| b.games.cmp(&a.games).then(a.role.cmp(&b.role)).then_with(|| a.champion.cmp(&b.champion)).then_with(|| a.player.cmp(&b.player)));
+    let (mut drafts, mut bans, mut against) = (0, Vec::<BanUse>::new(), Vec::<BanUse>::new());
+    for g in games.iter().filter(|g| !g.m.info.draft.is_empty()) {
+        drafts += 1;
+        for d in g.m.info.draft.iter().filter(|d| d.ban && !d.champion.is_empty()) {
+            let list = if d.side == g.side { &mut bans } else { &mut against };
+            match list.iter_mut().find(|b| b.champion == d.champion) {
+                Some(b) => b.games += 1,
+                None => list.push(BanUse { champion: d.champion.clone(), games: 1 }),
+            }
+        }
+    }
+    for list in [&mut bans, &mut against] {
+        list.sort_by(|a, b| b.games.cmp(&a.games).then_with(|| a.champion.cmp(&b.champion)));
+    }
     roster.sort_by(|a, b| a.role.cmp(&b.role).then(b.recent.cmp(&a.recent)).then(b.games.cmp(&a.games)).then_with(|| a.player.cmp(&b.player)));
 
     Some(TeamProfile {
@@ -239,6 +265,9 @@ pub fn team_profile(matches: &[MatchTimeline], team: &str) -> Option<TeamProfile
         tendency,
         champion_pool: pool,
         roster,
+        drafts,
+        bans,
+        bans_against: against,
         league_season: compared.then(|| by_season.iter().map(|(b, _)| b.season.to_string()).collect::<Vec<_>>().join("/")),
         vs_league,
     })

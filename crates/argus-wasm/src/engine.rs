@@ -27,12 +27,23 @@ struct Played {
     games: usize,
 }
 
-/// What a team has played in the loaded games.
+/// A champion a team banned, or that was banned against it.
+#[derive(Serialize, Clone, Debug)]
+struct Banned {
+    champ: Option<ChampId>,
+    champion: String,
+    games: usize,
+}
+
+/// What a team has played and banned in the loaded games.
 #[derive(Serialize, Clone, Debug, Default)]
 struct TeamHistory {
     games: usize,
     pool: Vec<Played>,
     roster: Vec<PlayerUse>,
+    drafts: usize,
+    bans: Vec<Banned>,
+    bans_against: Vec<Banned>,
 }
 
 /// Draft weights and history of both teams.
@@ -156,6 +167,8 @@ impl Engine {
         p.dragon_vision.per_game.clear();
         let mut v = serde_json::to_value(&p).unwrap();
         v["champion_pool"] = json!(self.pool(&p));
+        v["bans"] = json!(self.banned(&p.bans));
+        v["bans_against"] = json!(self.banned(&p.bans_against));
         Ok(v.to_string())
     }
 
@@ -171,6 +184,21 @@ impl Engine {
             }
         }
         out.sort_by_key(|c| std::cmp::Reverse(c.games)); // stable: the rest of the order stays
+        out
+    }
+
+    /// Bans under the names of the table, as `pool` does with picks.
+    fn banned(&self, list: &[macro_core::BanUse]) -> Vec<Banned> {
+        let mut out: Vec<Banned> = Vec::new();
+        for b in list {
+            let champ = self.db.lookup(&b.champion);
+            let champion = champ.map_or_else(|| b.champion.clone(), |id| self.db.get(id).name.clone());
+            match out.iter_mut().find(|x| x.champion == champion) {
+                Some(x) => x.games += b.games,
+                None => out.push(Banned { champ, champion, games: b.games }),
+            }
+        }
+        out.sort_by_key(|b| std::cmp::Reverse(b.games));
         out
     }
 
@@ -459,7 +487,7 @@ impl Engine {
                 comfort[id as usize] = (comfort[id as usize] + c.games as f32 / 3.0).min(1.0);
             }
         }
-        (comfort, Some(p.tendency.clone()), TeamHistory { games: p.games, pool, roster: p.roster.clone() })
+        (comfort, Some(p.tendency.clone()), TeamHistory { games: p.games, pool, roster: p.roster.clone(), drafts: p.drafts, bans: self.banned(&p.bans), bans_against: self.banned(&p.bans_against) })
     }
 
     /// The profile of a team in the loaded games, worked out once per change of the games.
@@ -728,7 +756,7 @@ mod tests {
             assert_eq!(seen.len(), pool.len());
         }
         let none: Value = serde_json::from_str(&e.set_teams("Team Azure", "", true)).unwrap();
-        assert_eq!(none["played"]["them"], json!({"games": 0, "pool": [], "roster": []}));
+        assert_eq!(none["played"]["them"], json!({"games": 0, "pool": [], "roster": [], "drafts": 0, "bans": [], "bans_against": []}));
     }
 
     #[test]
@@ -765,6 +793,28 @@ mod tests {
             assert_eq!((g["won"].as_bool(), g["date"].as_str()), (Some(k % 2 == 0), Some(m.info.date.as_str())));
             assert!(g["opponent"] != team && m.teams.iter().any(|t| g["opponent"] == t.as_str()));
         }
+    }
+
+    #[test]
+    fn bans_are_counted_for_and_against_a_team() {
+        let mut e = engine_with_league();
+        let team = "Red Lynx";
+        let mut n = 0;
+        for m in e.matches.iter_mut().filter(|m| m.side_of(team).is_some()) {
+            let side = m.side_of(team).unwrap();
+            let ban = |side, champion: &str| argus_domain::DraftMove { side, ban: true, champion: champion.into() };
+            m.info.draft = vec![ban(side, "Azir"), ban(side, if n % 2 == 0 { "Vi" } else { "Zed" }), ban(side.other(), "MonkeyKing"), ban(side.other(), "Wukong")];
+            n += 1;
+        }
+        e.games_changed();
+        let p: Value = serde_json::from_str(&e.profile_json(team).unwrap()).unwrap();
+        let list = |k: &str| p[k].as_array().unwrap().iter().map(|b| (b["champion"].as_str().unwrap().to_string(), b["games"].as_u64().unwrap())).collect::<Vec<_>>();
+        assert_eq!(p["drafts"], json!(n));
+        assert_eq!(list("bans")[0], ("Azir".into(), n as u64));
+        assert_eq!(list("bans").iter().map(|b| b.1).sum::<u64>(), 2 * n as u64);
+        assert_eq!(list("bans_against"), vec![("Wukong".into(), 2 * n as u64)], "two spellings, one champion");
+        let d: Value = serde_json::from_str(&e.set_teams("Team Azure", team, true)).unwrap();
+        assert_eq!(d["played"]["them"]["bans"], p["bans"]);
     }
 
     #[test]

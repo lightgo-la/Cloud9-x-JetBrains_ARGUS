@@ -47,6 +47,13 @@ main() {
   echo "$(git log -1 --format='%h %s')"
   echo "$(rustc --version), Node $(node --version)"
 
+  step "Workflows"
+  # A workflow GitHub cannot read runs nothing at all, and says so only on GitHub.
+  python3 -c 'import sys, yaml
+for f in sys.argv[1:]:
+    jobs = yaml.safe_load(open(f))["jobs"]
+    assert all(j.get("steps") for j in jobs.values()), f
+    print(f, "ok")' .github/workflows/*.yml
   step "Lint"
   cargo clippy --workspace --all-targets --locked -- -D warnings
   step "Rust tests"

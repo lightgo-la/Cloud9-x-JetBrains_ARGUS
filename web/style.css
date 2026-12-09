@@ -179,6 +179,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .played .list { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 2px 12px; color: var(--text-secondary); }
 .played .often { color: var(--text-primary); }
 .played .gone { color: var(--text-secondary); opacity: .7; }
+.played.bans .role { font-size: 12px; color: var(--text-secondary); }
 .played-box { margin-top: 12px; }
 .played-box > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
 .recs .sub.by { color: var(--text-primary); }

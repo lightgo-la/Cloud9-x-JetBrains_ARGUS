@@ -8,7 +8,7 @@
 use argus_domain::adapter::parse_any;
 use argus_domain::{MatchTimeline, Monster};
 use argus_sim::riot_export::to_riot_bundle;
-use argus_sim::sample_league;
+use argus_sim::{add_schedule, sample_league};
 use draft_core::eval::weights_vs;
 use draft_core::search::{SearchConfig, recommend};
 use draft_core::{ChampSet, ChampionDb, DraftState, OpponentTendency, TeamContext};
@@ -41,7 +41,8 @@ fn generate(args: &[String]) -> Result<(), String> {
     let per_pair: usize = arg_value(args, "--games-per-pair").map(|v| v.parse().map_err(|_| "bad --games-per-pair")).transpose()?.unwrap_or(8);
     let seed: u64 = arg_value(args, "--seed").map(|v| v.parse().map_err(|_| "bad --seed")).transpose()?.unwrap_or(2026);
     std::fs::create_dir_all(dir.join("riot")).map_err(|e| e.to_string())?;
-    let games = sample_league(per_pair, seed);
+    let mut games = sample_league(per_pair, seed);
+    add_schedule(&mut games);
     let mut files = Vec::new();
     let mut truths = Vec::new();
     let mut bytes = 0usize;

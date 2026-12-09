@@ -20,7 +20,7 @@ for (const d of storm.slice(0, -9)) d.players.find((p) => p.role === "top" && p.
 const games = docs.map((doc, i) => {
   const id = `GRID-${100 + i}-G1`;
   const patch = i % 3 === 0 ? "15.10" : "16.5";
-  Object.assign(doc, { gameId: id, info: { patch, date: `2026-03-${String(i + 1).padStart(2, "0")}T12:00:00Z`, event: "Cup", winner: "blue", controlWardsOnly: true } });
+  Object.assign(doc, { gameId: id, info: { patch, date: `2026-03-${String(i + 1).padStart(2, "0")}T12:00:00Z`, event: "Cup", winner: "blue", controlWardsOnly: true, draft: [{ side: "blue", ban: true, champion: "Azir" }, { side: "red", ban: true, champion: "MonkeyKing" }, { side: "blue", ban: false, champion: "Ahri" }] } });
   doc.events = doc.events.filter((e) => e.type !== "ward-placed" || e.wardType === "control");
   const text = JSON.stringify(doc);
   writeFileSync(path.join(LIB, "games", `${id}.json`), text);
@@ -78,6 +78,11 @@ try {
   });
   const days = seen.cells.map((r) => r[0].slice(0, 10));
   check("the games have a date, an opponent and a result, the newest first", seen.cells.length === seen.games && seen.cells.every((r) => /^2026-03-\d\d · game 1$/.test(r[0]) && teams.some((x) => x.name === r[1]) && r[1] !== "Stormbreak") && seen.cells.filter((r) => r[2] === "Won").length === seen.blue && days.join() === [...days].sort().reverse().join(), JSON.stringify(seen.cells[0]));
+  const bans = await ev(`[...document.querySelectorAll("#m-played .bans")].map((e) => e.textContent.replace(/\\s+/g, " "))`);
+  const storm = games.filter((g) => g.patch.startsWith("16.") && g.teams.includes("Stormbreak"));
+  const blue = storm.filter((g) => g.teams[0] === "Stormbreak").length, red = storm.length - blue;
+  const count = (side) => (side === "blue" ? blue : red);
+  check("bans of the team and against it, with the table's names", bans.length === 2 && bans[0].includes(`(${storm.length} drafts)`) && bans[0].includes(`Azir ${count("blue")}`) && bans[0].includes(`Wukong ${count("red")}`) && bans[1].includes(`Wukong ${count("blue")}`) && bans[1].includes(`Azir ${count("red")}`) && !/Ahri/.test(bans.join()), bans.join(" | "));
   check("a former player is told apart", seen.former.length === 1 && /Formerly.*not in the last 5 games/.test(seen.former[0]), seen.former.join());
 
   // ---- all seasons together, and a damaged game

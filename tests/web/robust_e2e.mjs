@@ -141,8 +141,11 @@ try {
   check("storage denied: the demo runs through", !!(await demo()) && (await ev(`window.__argus.scenarios.lib.length`)) === 3);
   await choose("g-them", "Stormbreak");
   check("storage denied: every step follows the matchup", await ev(`window.__argus.S.team === "Stormbreak" && window.__argus.S.draft.them_team === "Stormbreak"`));
+  // Without storage the page starts in the browser's language, which Edge widens after Korean pages: the switch is what counts.
+  const was = await ev(`document.documentElement.lang`);
   await click("#lang");
-  check("storage denied: the language can be changed", /[가-힣]/.test(await text("#tab-hint")));
+  const hint = await text("#tab-hint");
+  check("storage denied: the language can be changed", (await ev(`document.documentElement.lang`)) !== was && /[가-힣]/.test(hint) === (was === "en"), `${was} -> ${hint}`);
   await undo();
   undo = await before(`Storage.prototype.setItem = function () { throw new DOMException("full", "QuotaExceededError") };`);
   check("storage full: the app starts and works", !!(await open(URL0)) && !!(await demo()) && !(await visible("#error")), await text("#error"));
@@ -151,7 +154,7 @@ try {
   await undo();
 
   // ---- slow first samples
-  undo = await before(`if (location.protocol !== "about:") { localStorage.clear(); const real = window.fetch; window.fetch = (u, o) => String(u).startsWith("samples/ARGUS") || /samples\\/.*G\\d/.test(String(u)) ? new Promise((r) => (window.__go ??= []).push(() => r(real(u, o)))) : real(u, o); }`);
+  undo = await before(`if (location.protocol !== "about:") { localStorage.clear(); localStorage.setItem("argus.lang", "en"); const real = window.fetch; window.fetch = (u, o) => String(u).startsWith("samples/ARGUS") || /samples\\/.*G\\d/.test(String(u)) ? new Promise((r) => (window.__go ??= []).push(() => r(real(u, o)))) : real(u, o); }`);
   await send("Page.navigate", { url: "about:blank" });
   await send("Page.navigate", { url: URL0 });
   await until(`(window.__go?.length ?? 0) >= 8`);

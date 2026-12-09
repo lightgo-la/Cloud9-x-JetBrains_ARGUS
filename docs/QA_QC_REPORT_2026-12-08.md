@@ -213,3 +213,16 @@ Three independent reviews (Rust; page; server, CI and scripts) gave 45 findings.
   smaller duplications such as two formatters of gold.
 
 Rust 116, Node 93 and browser 410 checks pass; QC 2,000 runs without a failure; all 63 tournament files are read.
+
+### Samples, language and bans (same day)
+
+* **Samples with a schedule:** the demo games now have a date (a game day a week), a winner (more kills, then more dragons) and a new top laner of Red Lynx for
+  its last six games, so the public site shows dates, results and a former player. Positions and events are byte for byte the same in all 24 games, so every figure
+  of the demo and of the example answers stays.
+* **Language:** a browser that prefers Korean starts in Korean until the visitor chooses. The browser checks pin English, because Edge adds the language of pages it
+  has shown to its own list.
+* **Bans:** where the draft is recorded (GRID), the scouting step, the draft and the report list a team's bans and those against it, under the table's names.
+* **CI:** commit `098f472` was never tested: a quote in `ci.yml` was not closed, and GitHub ran nothing. The site stayed at the version before. `check-linux.sh` now
+  reads both workflows first.
+
+Rust 118, Node 93 and browser 417 checks pass; QC 1,000 runs without a failure.

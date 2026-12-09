@@ -422,7 +422,7 @@ impl RiotMatchInfo {
 }
 
 /// `2026-08-29T20:06:06Z` from milliseconds since 1970 (days to a date after Howard Hinnant's `civil_from_days`).
-fn iso_time(ms: u64) -> String {
+pub fn iso_time(ms: u64) -> String {
     let s = ms / 1000;
     let z = s / 86_400 + 719_468;
     let (era, doe) = (z / 146_097, z % 146_097);

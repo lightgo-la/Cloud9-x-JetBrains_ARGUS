@@ -754,10 +754,57 @@ pub fn sample_league(games_per_pair: usize, seed: u64) -> Vec<SimGame> {
     out
 }
 
+/// What a schedule adds to the demo games, without touching how they were played: a date (a game day a week, each pair two days apart),
+/// the winner (more kills; then more dragons; then blue) and a change of players (Red Lynx has had a new top laner for its last six games).
+/// The analyses read the same positions and events as before.
+pub fn add_schedule(games: &mut [SimGame]) {
+    const FIRST_DAY_MS: u64 = 1_767_607_200_000; // 2026-01-05 10:00 UTC
+    const DAY_MS: u64 = 86_400_000;
+    for g in games.iter_mut() {
+        let (pair, number) = g.doc.game_id.strip_prefix("ARGUS-S").and_then(|s| s.split_once("-G")).map_or((0, 1), |(p, n)| (p.parse::<u64>().unwrap_or(0), n.parse::<u64>().unwrap_or(1)));
+        let pair = [12, 13, 23].iter().position(|&p| p == pair).unwrap_or(0) as u64;
+        g.doc.info.date = argus_domain::adapter::iso_time(FIRST_DAY_MS + ((number - 1) * 7 + pair * 2) * DAY_MS);
+        let count = |kind: &str, side: Side| {
+            g.doc.events.iter().filter(|e| e.kind == kind).filter(|e| match kind {
+                "champion-kill" => e.player_id.as_deref().is_some_and(|p| p.starts_with(if side == Side::Blue { 'b' } else { 'r' })),
+                _ => e.team_side.as_deref() == Some(if side == Side::Blue { "blue" } else { "red" }) && e.monster.as_deref() == Some("dragon"),
+            }).count()
+        };
+        let score = |s| (count("champion-kill", s), count("monster-killed", s));
+        g.doc.info.winner = Some(if score(Side::Red) > score(Side::Blue) { Side::Red } else { Side::Blue });
+    }
+    let mut lynx: Vec<usize> = (0..games.len()).filter(|&i| games[i].doc.teams.iter().any(|t| t.name == "Red Lynx")).collect();
+    lynx.sort_by(|&a, &b| games[a].doc.info.date.cmp(&games[b].doc.info.date));
+    for &i in &lynx[..lynx.len().saturating_sub(6)] {
+        let side = games[i].doc.teams.iter().find(|t| t.name == "Red Lynx").map(|t| t.side.clone()).unwrap_or_default();
+        if let Some(p) = games[i].doc.players.iter_mut().find(|p| p.side == side && p.role == "top") {
+            p.name = "Tusk".into();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use argus_domain::adapter::grid_to_timeline;
+
+    #[test]
+    fn a_schedule_changes_names_and_dates_but_no_play() {
+        let plain = sample_league(8, 2026);
+        let mut dressed = sample_league(8, 2026);
+        add_schedule(&mut dressed);
+        for (a, b) in plain.iter().zip(&dressed) {
+            assert_eq!(serde_json::to_string(&a.doc.events).unwrap(), serde_json::to_string(&b.doc.events).unwrap());
+            assert!(b.doc.info.date.starts_with("2026-") && b.doc.info.winner.is_some());
+        }
+        let lynx_top = |g: &SimGame| g.doc.players.iter().find(|p| p.role == "top" && g.doc.teams.iter().any(|t| t.name == "Red Lynx" && t.side == p.side)).map(|p| p.name.clone());
+        let names: Vec<_> = dressed.iter().filter_map(lynx_top).collect();
+        assert_eq!((names.iter().filter(|n| *n == "Tusk").count(), names.iter().filter(|n| *n == "Brute").count()), (10, 6));
+        let mut dates: Vec<_> = dressed.iter().map(|g| g.doc.info.date.clone()).collect();
+        dates.sort();
+        dates.dedup();
+        assert_eq!(dates.len(), dressed.len(), "one game a day");
+    }
 
     #[test]
     fn deterministic_and_parseable() {
