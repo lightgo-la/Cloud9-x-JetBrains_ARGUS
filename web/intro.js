@@ -15,7 +15,7 @@ function render() {
   $("intro-demo").hidden = demo;
 }
 
-export function showIntro(on) {
+function showIntro(on) {
   $("intro").hidden = !on;
   if (!on) demo = false;
   render();

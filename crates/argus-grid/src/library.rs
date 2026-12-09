@@ -215,7 +215,7 @@ pub fn files(corpus: &Corpus, since: &str, mut put: impl FnMut(&str, &str) -> Re
         for t in &g.teams {
             let e = teams.entry(t).or_insert((0, 0, &g.date));
             e.0 += 1;
-            e.1 += g.patch.starts_with("16.") as usize;
+            e.1 += (argus_domain::rules::season(&g.patch) == Some(2026)) as usize;
         }
     }
     let mut teams: Vec<IndexTeam> = teams.into_iter().map(|(name, (games, games_2026, last))| IndexTeam { name: name.into(), games, games_2026, last: last.into() }).collect();

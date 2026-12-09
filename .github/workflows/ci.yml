@@ -37,11 +37,14 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/bin/wasm-bindgen
-            target
+            target/debug
+            target/release
+            target/release-wasm
+            target/wasm32-unknown-unknown
           key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: rust-${{ runner.os }}-
       - name: wasm-bindgen
-        run: wasm-bindgen --version 2>/dev/null | grep -qF "$BINDGEN" || cargo install wasm-bindgen-cli --version "$BINDGEN" --locked --force
+        run: '[ "$(wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen $BINDGEN" ] || cargo install wasm-bindgen-cli --version "$BINDGEN" --locked --force
 
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -92,18 +95,29 @@ jobs:
       contents: write
     concurrency: pages
     steps:
+      # "Re-run" of an older push must not put its version back on the site.
+      - name: Only the newest commit of main
+        id: tip
+        run: |
+          tip=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)
+          if [ "$tip" = "$GITHUB_SHA" ]; then echo "newest=yes" >> "$GITHUB_OUTPUT"; else echo "::notice::main is at ${tip:0:7} now, not ${GITHUB_SHA::7}: nothing is published"; fi
       - uses: actions/checkout@v4
+        if: steps.tip.outputs.newest == 'yes'
         with:
           ref: gh-pages
       # Pages that browsers still keep (up to ten minutes) load the code of their own version: the last five stay.
       - name: Replace the published files, except the code of the last versions
+        if: steps.tip.outputs.newest == 'yes'
         run: |
-          mkdir -p "$RUNNER_TEMP/keep" && { [ -d b ] && cp -r b "$RUNNER_TEMP/keep/" || true; }
+          mkdir -p "$RUNNER_TEMP/keep"
+          if [ -d b ]; then cp -r b "$RUNNER_TEMP/keep/"; fi
           git rm -rq . && git clean -fdxq
       - uses: actions/download-artifact@v4
+        if: steps.tip.outputs.newest == 'yes'
         with:
           name: site
       - name: Publish
+        if: steps.tip.outputs.newest == 'yes'
         run: |
           new=$(ls b)
           { cat "$RUNNER_TEMP/keep/b/builds.txt" 2>/dev/null || true; echo "$new"; } | awk 'NF' | tac | awk '!seen[$0]++' | head -n 5 | tac > b/builds.txt

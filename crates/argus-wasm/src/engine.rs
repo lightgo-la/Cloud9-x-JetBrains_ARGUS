@@ -1,4 +1,4 @@
-//! Platform-independent facade over MacroCore + DraftCore.
+//! Platform-independent facade over MacroCore, DraftCore and ScenarioCore.
 //! Small structured results are JSON strings; large numeric results are
 //! written into owned `Vec<f32>` buffers that JS views in place.
 
@@ -12,6 +12,9 @@ use draft_core::{Action, ChampId, ChampionDb, OpponentTendency, Series, TeamCont
 use macro_core::heatmap::{CELLS, GRID, objective_vision, position_density};
 use macro_core::{PlayerUse, TeamProfile, Tendency, team_games, team_profile, teams};
 use serde::Serialize;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 use serde_json::{Value, json};
 
 /// A champion of one player in the loaded games of a team; `champ` is missing if the table does not know it.
@@ -32,6 +35,17 @@ struct TeamHistory {
     roster: Vec<PlayerUse>,
 }
 
+/// Draft weights and history of both teams.
+#[derive(Default)]
+struct Contexts {
+    us: TeamContext,
+    them: TeamContext,
+    /// Of us and of the opponent.
+    played: [TeamHistory; 2],
+    opp_tendency: Option<OpponentTendency>,
+    adjustments: Vec<Adjustment>,
+}
+
 pub struct Engine {
     matches: Vec<MatchTimeline>,
     db: ChampionDb,
@@ -39,12 +53,11 @@ pub struct Engine {
     us_team: Option<String>,
     them_team: Option<String>,
     link: bool,
-    us_ctx: TeamContext,
-    them_ctx: TeamContext,
-    /// Of us and of the opponent.
-    played: [TeamHistory; 2],
-    opp_tendency: Option<OpponentTendency>,
-    adjustments: Vec<Adjustment>,
+    /// What the loaded games say about both teams, worked out when it is first needed: loading 77 games one by one took
+    /// 800 ms instead of 110 when each file analysed both teams again.
+    contexts: OnceCell<Contexts>,
+    /// Profiles of the loaded games by team: the scenario and draft views ask for the same team several times per change.
+    profiles: RefCell<HashMap<String, Option<Rc<TeamProfile>>>>,
     /// Presence of every champion in professional drafts; empty without statistics.
     priority: Vec<f32>,
     heat: Vec<f32>,
@@ -80,11 +93,8 @@ impl Engine {
             us_team: None,
             them_team: None,
             link: true,
-            us_ctx: TeamContext::default(),
-            played: Default::default(),
-            them_ctx: TeamContext::default(),
-            opp_tendency: None,
-            adjustments: Vec::new(),
+            contexts: OnceCell::new(),
+            profiles: RefCell::default(),
             priority: Vec::new(),
             heat: vec![0.0; CELLS],
             tracks: Vec::new(),
@@ -113,15 +123,21 @@ impl Engine {
             self.matches.push(m);
             false
         };
-        self.refresh_contexts();
+        self.games_changed();
         let mut s = s;
         s["replaced"] = json!(replaced);
         Ok(s.to_string())
     }
 
+    /// Everything worked out from the games is worked out again when it is next needed.
+    fn games_changed(&mut self) {
+        self.profiles.get_mut().clear();
+        self.contexts = OnceCell::new();
+    }
+
     pub fn clear_matches(&mut self) {
         self.matches.clear();
-        self.refresh_contexts();
+        self.games_changed();
     }
 
     pub fn matches_json(&self) -> String {
@@ -133,7 +149,7 @@ impl Engine {
     }
 
     pub fn profile_json(&self, team: &str) -> Result<String, String> {
-        let mut p = team_profile(&self.matches, team).ok_or_else(|| format!("no games for team {team:?}"))?;
+        let mut p = (*self.profile(team).ok_or_else(|| format!("no games for team {team:?}"))?).clone();
         // Tracks travel through the zero-copy buffer instead.
         p.jungle.per_game.iter_mut().for_each(|g| g.track.clear());
         p.jungle.clusters.iter_mut().for_each(|c| c.track.clear());
@@ -208,7 +224,7 @@ impl Engine {
         Ok(json!({"samples": n, "peak": peak, "grid": GRID}).to_string())
     }
 
-    /// Fills the track buffer with `[x0, y0, x1, y1, ...]` for each path cluster's mean
+    /// Fills the track buffer with `[x0, y0, x1, y1, ...]` for each path cluster's typical game (its medoid)
     /// track followed by every game's own track; returns the index.
     pub fn compute_tracks(&mut self, team: &str) -> Result<String, String> {
         /// Points per 5 seconds: with fewer the lines cut the corners of walls.
@@ -266,7 +282,7 @@ impl Engine {
         self.us_team = pick(us);
         self.them_team = pick(them);
         self.link = link;
-        self.refresh_contexts();
+        self.contexts = OnceCell::new();
         self.draft_state_json()
     }
 
@@ -274,7 +290,7 @@ impl Engine {
 
     fn opponent_model(&self) -> (scenario_core::Opponent, Option<String>, usize) {
         let Some(team) = &self.them_team else { return (scenario_core::Opponent::default(), None, 0) };
-        let Some(p) = team_profile(&self.matches, team) else { return (scenario_core::Opponent::default(), None, 0) };
+        let Some(p) = self.profile(team) else { return (scenario_core::Opponent::default(), None, 0) };
         let t = &p.tendency;
         let o = scenario_core::Opponent {
             topside_rate: t.topside_start_rate,
@@ -302,7 +318,7 @@ impl Engine {
                 }
             }),
         };
-        (o, Some(p.team), p.games)
+        (o, Some(p.team.clone()), p.games)
     }
 
     /// Per-role attributes of one side's current picks (neutral 2.5 for roles not picked yet).
@@ -426,7 +442,7 @@ impl Engine {
 
     /// Read-only: how drafting against `team` would re-weight our composition.
     pub fn adjustments_json(&self, team: &str) -> Result<String, String> {
-        let p = team_profile(&self.matches, team).ok_or_else(|| format!("no games for team {team:?}"))?;
+        let p = self.profile(team).ok_or_else(|| format!("no games for team {team:?}"))?;
         let opp = to_opponent(&p.tendency);
         let (weights, adjustments) = weights_vs(&opp);
         Ok(json!({"team": p.team, "tendency": opp, "weights": weights, "adjustments": adjustments}).to_string())
@@ -435,7 +451,7 @@ impl Engine {
     /// Counts the games of former players, too: replayed with 1,387 professional drafts, leaving them out did not
     /// bring the recommendations closer to what the teams did (picks 61.0 % either way, bans 65.8 and 65.9 %).
     fn comfort_for(&self, team: &Option<String>) -> (Vec<f32>, Option<Tendency>, TeamHistory) {
-        let Some(p) = team.as_ref().and_then(|team| team_profile(&self.matches, team)) else { return Default::default() };
+        let Some(p) = team.as_ref().and_then(|team| self.profile(team)) else { return Default::default() };
         let pool = self.pool(&p);
         let mut comfort = vec![0.0; self.db.len()];
         for c in &pool {
@@ -443,15 +459,29 @@ impl Engine {
                 comfort[id as usize] = (comfort[id as usize] + c.games as f32 / 3.0).min(1.0);
             }
         }
-        (comfort, Some(p.tendency), TeamHistory { games: p.games, pool, roster: p.roster })
+        (comfort, Some(p.tendency.clone()), TeamHistory { games: p.games, pool, roster: p.roster.clone() })
     }
 
-    fn refresh_contexts(&mut self) {
+    /// The profile of a team in the loaded games, worked out once per change of the games.
+    fn profile(&self, team: &str) -> Option<Rc<TeamProfile>> {
+        let key = team.to_ascii_lowercase();
+        if let Some(p) = self.profiles.borrow().get(&key) {
+            return p.clone();
+        }
+        let p = team_profile(&self.matches, team).map(Rc::new);
+        self.profiles.borrow_mut().insert(key, p.clone());
+        p
+    }
+
+    fn contexts(&self) -> &Contexts {
+        self.contexts.get_or_init(|| self.build_contexts())
+    }
+
+    fn build_contexts(&self) -> Contexts {
         let (us_comfort, us_t, us_played) = self.comfort_for(&self.us_team);
         let (them_comfort, them_t, them_played) = self.comfort_for(&self.them_team);
-        self.played = [us_played, them_played];
-        self.opp_tendency = them_t.as_ref().map(to_opponent);
-        let (us_w, adj) = match (&self.opp_tendency, self.link) {
+        let opp_tendency = them_t.as_ref().map(to_opponent);
+        let (us_w, adjustments) = match (&opp_tendency, self.link) {
             (Some(t), true) => weights_vs(t),
             _ => (Default::default(), Vec::new()),
         };
@@ -459,9 +489,13 @@ impl Engine {
             (Some(t), true) => weights_vs(&to_opponent(t)).0,
             _ => Default::default(),
         };
-        self.adjustments = adj;
-        self.us_ctx = TeamContext { weights: us_w, comfort: us_comfort, meta: self.priority.clone() };
-        self.them_ctx = TeamContext { weights: them_w, comfort: them_comfort, meta: self.priority.clone() };
+        Contexts {
+            us: TeamContext { weights: us_w, comfort: us_comfort, meta: self.priority.clone() },
+            them: TeamContext { weights: them_w, comfort: them_comfort, meta: self.priority.clone() },
+            played: [us_played, them_played],
+            opp_tendency,
+            adjustments,
+        }
     }
 
     /// Champion statistics of professional drafts (`meta.json` of the library); an empty text removes them.
@@ -478,21 +512,23 @@ impl Engine {
             self.priority = meta.priority(&self.db);
             json!({"patch": meta.patch, "games": meta.games})
         };
-        self.refresh_contexts();
+        self.contexts = OnceCell::new();
         Ok(out.to_string())
     }
 
     fn ctx_by_side(&self) -> (&TeamContext, &TeamContext) {
+        let c = self.contexts();
         match self.series.us_side {
-            Side::Blue => (&self.us_ctx, &self.them_ctx),
-            Side::Red => (&self.them_ctx, &self.us_ctx),
+            Side::Blue => (&c.us, &c.them),
+            Side::Red => (&c.them, &c.us),
         }
     }
 
     fn comp(&self, side: Side) -> CompReport {
         let us = side == self.series.us_side;
-        let ctx = if us { &self.us_ctx } else { &self.them_ctx };
-        let opp = if us && self.link { self.opp_tendency.as_ref() } else { None };
+        let c = self.contexts();
+        let ctx = if us { &c.us } else { &c.them };
+        let opp = if us && self.link { c.opp_tendency.as_ref() } else { None };
         report(&self.db, self.series.draft.picks(side), ctx, opp)
     }
 
@@ -508,6 +544,7 @@ impl Engine {
         let current = d.current().map(|(side, action)| json!({"side": side, "action": action, "us": side == self.series.us_side}));
         let (lu, lt) = self.series.locks();
         let us = self.series.us_side;
+        let c = self.contexts();
         json!({
             "game": self.series.game_number(),
             "best_of": self.series.best_of,
@@ -523,11 +560,11 @@ impl Engine {
             "picked": {"blue": d.picks(Side::Blue), "red": d.picks(Side::Red)},
             "locked": {"us": lu, "them": lt},
             "lock_info": self.series.lock_info(),
-            "played": {"us": self.played[0], "them": self.played[1]},
+            "played": {"us": c.played[0], "them": c.played[1]},
             "games": self.series.games,
             "comps": {"blue": self.comp(Side::Blue), "red": self.comp(Side::Red)},
-            "opponent_tendency": self.opp_tendency,
-            "adjustments": self.adjustments,
+            "opponent_tendency": c.opp_tendency,
+            "adjustments": c.adjustments,
             "can_undo": !self.series.history().is_empty(),
             "series_over": d.is_complete() && self.series.game_number() >= self.series.best_of as usize,
         })
@@ -711,10 +748,12 @@ mod tests {
                 m.participants.iter_mut().find(|p| p.side == side && p.role == Role::Top).unwrap().player = "Formerly".into();
             }
         }
+        e.games_changed(); // the games were changed behind the engine's back
         assert!(recent(&profile(&e)).iter().all(|p| p.1), "without dates nobody is a former player");
         for (k, &i) in ids.iter().enumerate() {
             e.matches[i].info.date = format!("2026-03-{:02}T10:00:00Z", k + 1);
         }
+        e.games_changed();
         let p = profile(&e);
         let roster = recent(&p);
         assert_eq!(roster.len(), 6);

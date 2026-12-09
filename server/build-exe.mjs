@@ -2,7 +2,8 @@
 //
 //   ./build-web.sh && npm ci --prefix server && node server/build-exe.mjs        -> target/exe/ARGUS.exe (Windows), target/exe/argus (others)
 //
-// Nothing personal gets in: no settings, no keys, no match data but the synthetic samples.
+// Nothing personal gets in: no settings, no keys, no match data but the synthetic samples. Of web/ only what git tracks is packed, and the
+// engine that build-web.sh made: a file somebody left there (a copy of licensed data, say) stays out.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -33,7 +34,8 @@ const { metafile } = await build({
 // 2. The files it serves and uses.
 const assets = {};
 const add = (name) => (assets[name] = path.join(ROOT, name));
-for (const e of readdirSync(path.join(ROOT, "web"), { recursive: true, withFileTypes: true })) if (e.isFile()) add(path.relative(ROOT, path.join(e.parentPath, e.name)).replaceAll("\\", "/"));
+for (const f of execFileSync("git", ["ls-files", "-z", "web"], { cwd: ROOT, encoding: "utf8" }).split("\u0000").filter(Boolean)) add(f);
+for (const f of readdirSync(path.join(ROOT, "web/pkg"))) add(`web/pkg/${f}`);
 for (const f of ["server/import-worker.cjs", "server/pkg/argus_import.js", "server/pkg/argus_import_bg.wasm"]) add(f);
 const config = path.join(WORK, "sea.json");
 writeFileSync(config, JSON.stringify({ main: path.join(WORK, "program.cjs"), output: path.join(WORK, "argus.blob"), disableExperimentalSEAWarning: true, assets }));

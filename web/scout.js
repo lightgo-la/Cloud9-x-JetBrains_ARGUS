@@ -78,6 +78,9 @@ function visibleTracks() {
   return out.sort((a, b) => !!a.strong - !!b.strong); // the stressed ones on top
 }
 
+/** Draws the map again from what is computed, after a change of what is shown. */
+export const redrawMap = () => S.profile && drawMap();
+
 function drawMap() {
   const t0 = performance.now();
   let legend = "";

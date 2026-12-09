@@ -1,6 +1,6 @@
-//! Single Wasm binary exposing both engines to the browser.
+//! The Wasm binary of the page: scouting, draft and scenarios. (The import of professional games is a second one, `argus-import`.)
 //!
-//! Zero-copy contract: `heat_ptr()/heat_len()` and `tracks_ptr()/tracks_len()`
+//! Zero-copy contract: `heat_ptr()/heat_len()`, `tracks_ptr()/tracks_len()` and `scene_ptr()/scene_len()`
 //! point into Wasm linear memory. JS wraps them with
 //! `new Float32Array(wasm.memory.buffer, ptr, len)`. A view is invalidated
 //! whenever memory grows, so JS must re-create it after every engine call.

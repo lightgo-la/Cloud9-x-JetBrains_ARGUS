@@ -36,11 +36,12 @@ export const forget = () => rmSync(FILE, { force: true });
 /** The stored settings, or null. An unreadable file is set aside, not deleted: it may hold keys. */
 export function load() {
   if (!packed && !process.env.ARGUS_LOCAL_CONFIG && existsSync(OLD_FILE)) {
-    if (!existsSync(FILE)) {
-      mkdirSync(path.dirname(FILE), { recursive: true, mode: 0o700 });
-      writeFileSync(FILE, readFileSync(OLD_FILE), { mode: 0o600 });
+    try {
+      if (!existsSync(FILE)) save(JSON.parse(readFileSync(OLD_FILE, "utf8").replace(/^﻿/, "")));
+      rmSync(OLD_FILE, { force: true });
+    } catch {
+      return null; // unreadable: left where it is, for the person to look at
     }
-    rmSync(OLD_FILE, { force: true });
     console.log(`settings moved out of the project folder to ${FILE}`);
   }
   if (!existsSync(FILE)) return null;

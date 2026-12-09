@@ -27,17 +27,23 @@ export function checker() {
 }
 
 /**
- * Starts server/server.mjs. Every ANTHROPIC_*, OPENAI_*, GEMINI_* and GOOGLE_* variable of the calling shell is dropped (an IDE agent
+ * Starts SERVER (server/server.mjs, or the packed program when ARGUS_EXE is set). Every ANTHROPIC_*, OPENAI_*, GEMINI_* and GOOGLE_* variable of the calling shell is dropped (an IDE agent
  * shell can carry a real token, proxy or injected header); `env` adds what the test wants. HOME points
  * at an empty folder and the Settings file at a per-port path under target/, so a key saved on this
  * computer is never read or overwritten.
  */
+/**
+ * The environment of this process without anything that could reach a real AI account or this computer's data: no provider keys,
+ * proxies or headers, and no ARGUS_* settings such as a library or a model. Every server a test starts gets this.
+ */
+export function cleanEnv(env = process.env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE|ARGUS)_/.test(k)));
+}
+
 export function startServer(port, env = {}) {
   const home = path.join(ROOT, "target/empty-home");
   mkdirSync(home, { recursive: true });
-  const clean = { ...process.env };
-  for (const k of Object.keys(clean)) if (/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE)_/.test(k)) delete clean[k];
-  const full = { ...clean, ARGUS_NO_OPEN: "1", PORT: String(port), HOME: home, USERPROFILE: home, APPDATA: path.join(home, "roaming"), LOCALAPPDATA: path.join(home, "local"), XDG_CONFIG_HOME: path.join(home, "config"), ARGUS_LOCAL_CONFIG: path.join(ROOT, `target/e2e-local-${port}.json`), ...env };
+  const full = { ...cleanEnv(), ARGUS_NO_OPEN: "1", PORT: String(port), HOME: home, USERPROFILE: home, APPDATA: path.join(home, "roaming"), LOCALAPPDATA: path.join(home, "local"), XDG_CONFIG_HOME: path.join(home, "config"), ARGUS_LOCAL_CONFIG: path.join(ROOT, `target/e2e-local-${port}.json`), ...env };
   const p = spawn(...SERVER, { env: full, stdio: ["ignore", "pipe", "pipe"] });
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(`server on ${port} did not start in 20 s`)), 20000);

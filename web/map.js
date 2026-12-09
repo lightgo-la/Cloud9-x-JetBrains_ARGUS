@@ -6,7 +6,7 @@ import { getLang, t } from "./i18n.js";
 /** Camps and objectives come from the engine in English: `enemy Raptors › Blue`. */
 export const campText = (names) => names.split(" › ").map((n) => (n.startsWith("enemy ") ? t("camp_enemy", { c: t(`camp_${n.slice(6)}`) }) : t(`camp_${n}`))).join(" › ");
 
-export const MAP = 15000;
+const MAP = 15000;
 export const GRID = 64;
 
 // Dark-mode sequential ramps, low -> high (low recedes into the dark surface).
@@ -55,11 +55,6 @@ export class Minimap {
   toPx(x, y) {
     const s = this.w / MAP;
     return [x * s, this.c.height - y * s];
-  }
-
-  toWorld(px, py) {
-    const s = MAP / this.w;
-    return [px * s, (this.c.height - py) * s];
   }
 
   layer() {

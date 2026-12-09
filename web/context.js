@@ -44,7 +44,7 @@ function macroContext() {
       position_sample_interval_ms: j.sample_interval_ms,
       low_resolution: j.low_resolution,
     },
-    dragon_vision: { window_s: p.dragon_vision.window_s, windows: p.dragon_vision.windows, wards: p.dragon_vision.wards, wards_per_window: r2(p.dragon_vision.wards_per_window), near_pit_share: r2(p.dragon_vision.near_pit_share), control_ward_share: r2(p.dragon_vision.control_share), estimated_positions: p.dragon_vision.estimated_positions, league_average_wards_per_window: r2(S.leagueVision) },
+    dragon_vision: { window_s: p.dragon_vision.window_s, windows: p.dragon_vision.windows, wards: p.dragon_vision.wards, wards_per_window: r2(p.dragon_vision.wards_per_window), near_pit_share: r2(p.dragon_vision.near_pit_share), control_ward_share: r2(p.dragon_vision.control_share), estimated_positions: p.dragon_vision.estimated_positions, average_of_loaded_teams_wards_per_window: r2(S.leagueVision) },
     bot_laner: { lane_swap_rate: r2(p.lanes.lane_swap_rate), mid_after_14_rate: r2(p.lanes.adc_mid_rate), zone_share_1m30_10m: p.lanes.adc_early, zone_share_14m_20m: p.lanes.adc_mid_game },
     late_game_formation: { snapshots: p.split.snapshots, one_three_one: r2(p.split.one_three_one), one_four: r2(p.split.one_four), grouped: r2(p.split.grouped), other: r2(p.split.other), dominant: p.split.dominant, mean_spread_units: Math.round(p.split.mean_spread), side_lane_occupancy: r2(p.split.side_lane_occupancy) },
     players: playersFor(p.roster),

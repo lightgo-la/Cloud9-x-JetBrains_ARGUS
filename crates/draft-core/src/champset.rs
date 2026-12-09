@@ -41,11 +41,6 @@ impl ChampSet {
     pub fn remove(&mut self, id: ChampId) {
         self.0[id as usize >> 6] &= !(1 << (id & 63));
     }
-    #[inline]
-    pub fn with(mut self, id: ChampId) -> ChampSet {
-        self.insert(id);
-        self
-    }
     pub fn len(&self) -> u32 {
         self.0.iter().map(|w| w.count_ones()).sum()
     }

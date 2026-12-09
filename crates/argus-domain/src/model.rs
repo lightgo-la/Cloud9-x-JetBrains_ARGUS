@@ -157,6 +157,9 @@ pub struct GameEvent {
     pub kind: EventKind,
 }
 
+/// Longer than any game of League of Legends: a length beyond it is a damaged file.
+pub const MAX_GAME_MS: Millis = 4 * 3_600_000;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MatchTimeline {
     pub match_id: String,
@@ -203,7 +206,7 @@ impl MatchTimeline {
         crate::rules::Timers::for_patch(&self.info.patch)
     }
 
-    /// Sorts tracks and events and checks the participant invariant.
+    /// Sorts tracks and events, checks the participant invariant and refuses a game that would last for days.
     pub fn finalize(&mut self) -> Result<(), String> {
         self.participants.sort_by_key(|p| p.id);
         if self.participants.len() != 10 {
@@ -230,6 +233,10 @@ impl MatchTimeline {
                 .chain(self.events.last().map(|e| e.t))
                 .max()
                 .unwrap_or(0);
+        }
+        // The longest professional game lasted about 95 minutes. A damaged length would make every analysis walk it in 10 s steps.
+        if self.duration > MAX_GAME_MS {
+            return Err(format!("the game would last {} hours: the file is damaged", self.duration / 3_600_000));
         }
         Ok(())
     }

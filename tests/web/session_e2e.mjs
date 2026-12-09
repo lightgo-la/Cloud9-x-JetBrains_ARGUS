@@ -113,8 +113,7 @@ try {
   await sleep(300);
   check("declining the question keeps the files", (await state()).matches === before.matches);
   await call(() => { window.confirm = (q) => { window.__asked = q; return true; }; document.getElementById("m-reset").click(); });
-  await until(`window.__argus.S.synthetic`);
-  await sleep(300);
+  await until(`window.__argus.S.synthetic && document.body.dataset.reset === "1"`);
   check("the question names the number of matches", /\b2\b/.test(await ev(`window.__asked`)));
   check("samples stay after a reload", (await reload()).synthetic === true);
 

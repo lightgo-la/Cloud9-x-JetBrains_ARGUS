@@ -13,7 +13,7 @@ export const CLUSTER_HEX = ["#338ced", "#e76624", "#00a888"];
 export const OTHER_HEX = "#6b6b6b";
 export const MAX_PATHS = 5; // path clusters drawn on the map
 
-// The engine. Set once at the start; the other modules see the current values.
+// The engine, set at the start; the champion table again when professional statistics change it. The other modules see the current values.
 export let wasm, A;
 export let champs = [];
 export let attrNames = [];

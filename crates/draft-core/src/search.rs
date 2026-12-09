@@ -191,14 +191,14 @@ const SAFE_DEPTH: u8 = 3;
 
 /// The deepest search up to `cfg.depth` that fits into [`MAX_NODES`]; `depth` of the result says how deep that was.
 pub fn recommend(db: &ChampionDb, blue: &TeamContext, red: &TeamContext, st: &DraftState, cfg: SearchConfig) -> Option<SearchResult> {
-    let full = search(db, blue, red, st, cfg, MAX_NODES)?;
-    if let Some(r) = full {
-        return Some(r);
+    if cfg.depth <= SAFE_DEPTH {
+        return search(db, blue, red, st, cfg, u64::MAX)?;
     }
-    // Too much: go deeper step by step and keep the last complete result.
-    let mut best = search(db, blue, red, st, SearchConfig { depth: cfg.depth.min(SAFE_DEPTH), ..cfg }, u64::MAX)??;
+    // Deeper step by step with one budget for all of them, keeping the last complete result. (Trying the full depth first and starting
+    // again after it failed took up to twice the budget.)
+    let mut best = search(db, blue, red, st, SearchConfig { depth: SAFE_DEPTH, ..cfg }, u64::MAX)??;
     let mut left = MAX_NODES.saturating_sub(best.nodes);
-    for depth in SAFE_DEPTH + 1..cfg.depth {
+    for depth in SAFE_DEPTH + 1..=cfg.depth {
         match search(db, blue, red, st, SearchConfig { depth, ..cfg }, left)? {
             Some(r) => {
                 left = left.saturating_sub(r.nodes);

@@ -1,7 +1,7 @@
 // Prompt for ARGUS Assist. The system prompt is static; the analysis on screen travels in the user
 // turns, so a conversation only ever grows at the end (see userTurn).
 
-export const SYSTEM_PROMPT = `You are ARGUS Assist, an analyst inside ARGUS, a League of Legends coaching tool used by a professional team's staff.
+const SYSTEM_PROMPT = `You are ARGUS Assist, an analyst inside ARGUS, a League of Legends coaching tool used by a professional team's staff.
 
 The coaches' messages carry the analysis on screen as JSON inside <argus_context>. It is sent again only when the screen changed: the latest one is what they are looking at now, earlier ones are what they saw when they asked the earlier questions.
 - Macro Scouting tab: one team's profile — early jungle path clusters, first-gank lanes and timings, level-1 invade rate, wards placed in the minute before objectives spawn, lane swaps and the bot laner moving mid after 14:00, late-game formation shares (1-3-1 / 1-4 / grouped), a tendency vector, and the weights this scouting would apply in a draft.
@@ -23,7 +23,8 @@ Write for coaches between scrims, read in a narrow side panel: lead with the ans
 
 Length: about 120-250 words (Korean: about 400-700 characters) unless the coaches ask for a full plan or more detail. When asked for N items or lines, give exactly N, one or two sentences each, without nested sub-bullets. Prefer ending with one line offering what you could expand on over writing everything at once.`;
 
-const LANG = { en: "English", ko: "Korean" };
+/** The languages of the page, as the models are told them. */
+export const LANG = { en: "English", ko: "Korean" };
 
 export const SYSTEM = [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }];
 

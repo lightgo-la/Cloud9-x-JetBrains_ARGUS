@@ -135,7 +135,7 @@ try {
   const KO_NAMES = { Gnar: "나르", Poppy: "뽀삐", Irelia: "이렐리아", Sylas: "사일러스", Ziggs: "직스" };
   const row = (values) => `| ${values.join(" | ")} |`;
   const facts = {
-    game_plan: [pct(f.one_three_one), f.snapshots.toLocaleString("en"), pct(f.grouped), m.dragon_vision.wards_per_window, m.dragon_vision.windows, m.dragon_vision.league_average_wards_per_window, pct(m.bot_laner.mid_after_14_rate), j.start_side.botside, j.first_gank_counts.top, time(j.mean_first_gank_s.top), j.level1_invades, m.games],
+    game_plan: [pct(f.one_three_one), f.snapshots.toLocaleString("en"), pct(f.grouped), m.dragon_vision.wards_per_window, m.dragon_vision.windows, m.dragon_vision.average_of_loaded_teams_wards_per_window, pct(m.bot_laner.mid_after_14_rate), j.start_side.botside, j.first_gank_counts.top, time(j.mean_first_gank_s.top), j.level1_invades, m.games],
     early_counter: [j.first_gank_counts.top, j.level1_invades, j.start_side.botside, time(j.mean_first_gank_s.top), j.first_gank_counts.mid, m.dragon_vision.wards_per_window],
     win_cons: [...["cc", "tank", "side", "early"].map((k) => row([us.totals[k], them.totals[k]])), pct(us.physical_share), pct(f.one_three_one), ...["Gnar", "Poppy", "Irelia", "Sylas", "Ziggs"].map((c) => ({ en: ctx.draft.picks.blue.includes(c) ? c : `${c} is not in the draft`, ko: KO_NAMES[c] }))],
     best_fit: [pct(opp.gank_share[0]), us.totals.cc + us.totals.tank, them.totals.cc + them.totals.tank, fitted, pct(opp.formation[0] + opp.formation[1])],

@@ -258,7 +258,8 @@ impl GameAcc {
             self.started_at = s.clone();
         }
         self.number = g.sequence_number;
-        if let Some(t) = g.clock.as_ref().and_then(|c| c.current_seconds) {
+        // A clock past any real game is damage; it would also overflow the times in milliseconds.
+        if let Some(t) = g.clock.as_ref().and_then(|c| c.current_seconds).filter(|&t| t < (argus_domain::MAX_GAME_MS / 1000) as f64) {
             let t = t.max(0.0) as u32;
             if t + 2 < self.clock {
                 self.rewind(t);

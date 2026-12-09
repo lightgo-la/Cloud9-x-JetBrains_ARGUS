@@ -17,7 +17,7 @@ let show = null; // the engine's answer, with `positions` (a copy: the next call
 let shownFor = ""; // which question `show` answers
 let time = 0;
 let frame = 0;
-let stages = []; // { map, replay, positions }
+let stages = []; // { replay, map }: one per game shown
 
 // ------------------------------------------------------------------ data
 
@@ -107,7 +107,6 @@ function draw() {
 // ------------------------------------------------------------------ playing
 
 const length = () => Math.max(...stages.map((s) => s.replay.seconds));
-export const playing = () => frame !== 0;
 
 function rate() {
   if (picked.speed !== "auto") return Number(picked.speed);

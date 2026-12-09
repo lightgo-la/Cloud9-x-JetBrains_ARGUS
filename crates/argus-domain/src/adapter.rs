@@ -819,6 +819,13 @@ mod tests {
     }
 
     #[test]
+    fn a_game_of_days_is_a_damaged_file() {
+        let at = |ms: u64| parse_any(&roster_json("").replacen(r#""events""#, &format!(r#""durationMs":{ms},"events""#), 1));
+        assert!(at(95 * 60_000).is_ok());
+        assert!(at(u32::MAX as u64).unwrap_err().0.contains("damaged"));
+    }
+
+    #[test]
     fn garbage_reports_every_adapter() {
         let err = parse_any("{\"hello\":1}").unwrap_err();
         assert!(err.0.contains("grid-like") && err.0.contains("riot-match-v5"), "{err}");

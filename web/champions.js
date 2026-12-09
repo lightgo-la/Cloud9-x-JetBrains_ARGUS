@@ -91,7 +91,7 @@ export function gamesWith(h, id) {
 const playedText = (c) => `${c.champ == null ? c.champion : champText(c.champ)} ${c.games}`;
 
 /** `[role, player, note, champions]` for every player, by role, present players first. */
-export function playedRows(h) {
+function playedRows(h) {
   return ROLES.flatMap((role) => h.roster.filter((p) => p.role === role).map((p, i, all) => ({
     role, player: p.player, recent: p.recent, first: i === 0,
     note: [all.length > 1 ? t("games_n", { n: p.games }) : "", p.recent ? "" : t("pl_former")].filter(Boolean).join(" · "),

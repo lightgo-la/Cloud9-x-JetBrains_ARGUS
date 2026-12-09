@@ -169,7 +169,7 @@ function remove() {
   });
 }
 
-export function openSettings() {
+function openSettings() {
   const d = $("settings-dialog");
   if (!d.open) d.showModal();
   chosen = filled = null;

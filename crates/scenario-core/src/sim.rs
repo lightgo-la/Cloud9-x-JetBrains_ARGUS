@@ -22,13 +22,7 @@
 use crate::plan::*;
 use serde::{Deserialize, Serialize};
 
-pub const PHYS: usize = 0;
-pub const MAGIC: usize = 1;
-pub const TANK: usize = 2;
-pub const CC: usize = 3;
-pub const CLEAR: usize = 4;
-pub const SIDE: usize = 5;
-pub const EARLY: usize = 6;
+pub use argus_domain::attrs::{CC, CLEAR, EARLY, MAGIC, PHYS, SIDE, TANK};
 const TOP: usize = 0;
 const MID: usize = 2;
 const BOT: usize = 3;
@@ -225,8 +219,8 @@ const S_THEIR_GANK: usize = 8;
 const S_COUNTER: usize = 9;
 const S_OUR_GANK: usize = 10;
 const S_PUNISH: usize = 11;
-const S_OBJ: usize = 12; // 12..18 early objectives
-const S_LATE: usize = 20; // 20..32 late events
+const S_OBJ: usize = 12; // early objectives, up to S_LATE
+const S_LATE: usize = 20; // late events, up to S_DRIFT
 const S_DRIFT: usize = 33; // 33..40, one per mark
 const S_END: usize = 40;
 

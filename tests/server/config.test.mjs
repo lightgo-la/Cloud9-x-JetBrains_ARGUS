@@ -7,15 +7,14 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { claudeProfile, settingsFile } from "../../server/config.mjs";
-import { ROOT } from "../web/cdp.mjs";
+import { cleanEnv, ROOT } from "../web/cdp.mjs";
 
 const KEY = "sk-ant-test-0123456789-abcdef";
 const temp = () => mkdtempSync(path.join(os.tmpdir(), "argus-config-"));
 
 /** The real server with nothing of this computer: `{ get, post, output, stop }`. */
 async function start(port, home, env = {}) {
-  const clean = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ANTHROPIC|OPENAI|GEMINI|GOOGLE|ARGUS)_/.test(k)));
-  const full = { ...clean, PORT: String(port), HOME: home, USERPROFILE: home, APPDATA: path.join(home, "roaming"), LOCALAPPDATA: path.join(home, "local"), XDG_CONFIG_HOME: path.join(home, "config"), ...env };
+  const full = { ...cleanEnv(), PORT: String(port), HOME: home, USERPROFILE: home, APPDATA: path.join(home, "roaming"), LOCALAPPDATA: path.join(home, "local"), XDG_CONFIG_HOME: path.join(home, "config"), ...env };
   const p = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env: full, stdio: ["ignore", "pipe", "pipe"] });
   let output = "";
   await new Promise((resolve, reject) => {

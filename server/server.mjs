@@ -76,7 +76,7 @@ function loadLocal() {
 }
 
 /** Printable ASCII, no spaces, a sane length. The API decides whether it is actually valid. */
-export function validKey(k) {
+function validKey(k) {
   return typeof k === "string" && k.length >= 20 && k.length <= 400 && /^[\x21-\x7e]+$/.test(k);
 }
 
@@ -126,8 +126,6 @@ function buildClient() {
     clientError = messageOf(e);
   }
 }
-loadLocal();
-buildClient();
 
 /** Model + the refusal fallback where the model supports it. */
 function modelParams() {
@@ -337,7 +335,7 @@ async function assist(req, res) {
 
 // ------------------------------------------------------------------ scenarios (structured output)
 
-export function validateScenarioBody(body) {
+function validateScenarioBody(body) {
   const fail = (m) => ({ error: m });
   if (!body || typeof body !== "object") return fail("body must be a JSON object");
   const { lang = "en", effort = "medium", count = 3, intent = "", context } = body;
@@ -425,7 +423,7 @@ function settingsView() {
   };
 }
 
-export function validateSettings(body) {
+function validateSettings(body) {
   const fail = (m) => ({ error: m });
   if (!body || typeof body !== "object" || Array.isArray(body)) return fail("body must be a JSON object");
   const out = {};
@@ -496,6 +494,8 @@ const PROBE_SCHEMA = { type: "object", additionalProperties: false, required: ["
  * available fails here instead of in the middle of scenario generation. Costs well under a cent.
  */
 async function testSettings(req, res) {
+  // A plain form could post here from another site; only the page's own JSON request may start a paid test.
+  if (!(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return req.resume(), sendJson(res, 415, { error: "content-type must be application/json" });
   let deep = false;
   try {
     const raw = await readBody(req);
@@ -672,6 +672,10 @@ function openBrowser(url) {
 
 /** `program`: started with a double click, so it opens the browser and looks for a free port itself. Returns false if it need not stay. */
 export async function start({ program = false } = {}) {
+  // Here and not on import: a test that only borrows a validator must not read or move this computer's settings.
+  loadLocal();
+  buildClient();
+  await importer.recover(LIBRARY).catch(() => {});
   const wanted = port;
   for (;;) {
     try {
@@ -685,7 +689,7 @@ export async function start({ program = false } = {}) {
         openBrowser(url);
         return false;
       }
-      if (!program || process.env.PORT || port === wanted + 9) throw new Error(`Port ${port} is already in use: ARGUS may be running already (${url}). Otherwise choose another one, e.g. PORT=${port + 1}.`);
+      if (!program || process.env.PORT || port === wanted + 9) throw new Error(e.code === "EACCES" ? `Port ${port} may not be used on this computer (a reserved range). Choose another one, e.g. PORT=${port + 1}.` : `Port ${port} is already in use: ARGUS may be running already (${url}). Otherwise choose another one, e.g. PORT=${port + 1}.`);
       port++;
     }
   }

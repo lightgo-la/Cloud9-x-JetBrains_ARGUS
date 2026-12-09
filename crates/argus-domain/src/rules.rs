@@ -43,6 +43,12 @@ pub const LATE_2025: Timers = Timers { grubs: 480_000, grub_waves: 1, herald: 90
 pub const SEASON_2026: Timers = Timers { camps: 55_000, baron: 1_200_000, ..LATE_2025 };
 pub const CURRENT: Timers = SEASON_2026;
 
+/// The season of a patch: "16.17" and its public name "26.17" are 2026. `None` for what is not a patch.
+pub fn season(patch: &str) -> Option<u32> {
+    let major: u32 = patch.split('.').next()?.trim().parse().ok()?;
+    Some(2010 + if major > 20 { major - 10 } else { major })
+}
+
 impl Timers {
     /// `"16.17"`, `"16.17.810.4348"` (Riot's version) and `"26.17"` (the public name) are the same patch.
     /// Unknown patches get the current timers, older ones the oldest known.
@@ -72,14 +78,13 @@ const GRUBS_PER_WAVE: usize = 3;
 /// Time and killing side.
 type Kill = (Millis, Option<Side>);
 
-/// Respawn timer of the dragon pit after the given dragon kills (killing side, oldest first). The two
-/// timers did not change in the known seasons.
-pub fn dragon_respawn(killers: impl IntoIterator<Item = Option<Side>>) -> Millis {
+/// Respawn timer of the dragon pit after the given dragon kills (killing side, oldest first), under the timers of a patch.
+pub fn dragon_respawn(timers: &Timers, killers: impl IntoIterator<Item = Option<Side>>) -> Millis {
     let mut taken = [0usize; 2];
     for side in killers.into_iter().flatten() {
         taken[side.index()] += 1;
     }
-    if taken.iter().any(|&n| n >= DRAGONS_FOR_SOUL) { ELDER_RESPAWN } else { DRAGON_RESPAWN }
+    if taken.iter().any(|&n| n >= DRAGONS_FOR_SOUL) { timers.elder_respawn } else { timers.dragon_respawn }
 }
 
 /// Spawn times of every objective that spawned before the game ended,
@@ -113,7 +118,7 @@ pub fn objective_spawns(m: &MatchTimeline) -> Vec<(Monster, Millis)> {
             spawn = next;
         }
     };
-    chain(Monster::Dragon, timers.dragon, usize::MAX, 1, &|ks| dragon_respawn(ks.iter().map(|k| k.1)));
+    chain(Monster::Dragon, timers.dragon, usize::MAX, 1, &|ks| dragon_respawn(timers, ks.iter().map(|k| k.1)));
     chain(Monster::Grubs, timers.grubs, timers.grub_waves as usize, GRUBS_PER_WAVE, &|_| timers.grubs_respawn);
     chain(Monster::Herald, timers.herald, 1, 1, &|_| 0);
     chain(Monster::Baron, timers.baron, usize::MAX, 1, &|_| timers.baron_respawn);
@@ -156,7 +161,8 @@ mod tests {
         assert_eq!(dragons, vec![300_000, 610_000, 920_000, 1_230_000, 1_600_000, 1_970_000]);
         // Four dragons shared 2:2 are no soul.
         let split = [Side::Blue, Side::Red, Side::Blue, Side::Red].map(Some);
-        assert_eq!(dragon_respawn(split), DRAGON_RESPAWN);
+        assert_eq!(dragon_respawn(&CURRENT, split), DRAGON_RESPAWN);
+        assert_eq!(["16.17", "26.1", "15.09", "25.9", "", "x.1"].map(season), [Some(2026), Some(2026), Some(2025), Some(2025), None, None]);
     }
 
     #[test]
@@ -176,7 +182,9 @@ mod tests {
     #[test]
     fn corrupt_kill_time_terminates() {
         // A kill stamped near u32::MAX must neither overflow nor wrap into an endless loop.
-        let m = timeline(&[(Monster::Dragon, u32::MAX - 10), (Monster::Baron, u32::MAX)], u32::MAX);
+        // Files that long are refused when read (`MAX_GAME_MS`); the timers must cope all the same.
+        let mut m = timeline(&[(Monster::Dragon, u32::MAX - 10), (Monster::Baron, u32::MAX)], 1_800_000);
+        m.duration = u32::MAX;
         let spawns = objective_spawns(&m);
         assert!(spawns.len() < 10, "{spawns:?}");
     }

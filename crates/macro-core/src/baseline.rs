@@ -55,10 +55,9 @@ pub const BASELINE_2026: Baseline = Baseline { season: 2026, norms: [n(0.737, 0.
 impl Baseline {
     /// `None` for an unknown patch: synthetic games have no league to be compared with.
     pub fn for_patch(patch: &str) -> Option<&'static Baseline> {
-        let major: u32 = patch.split('.').next()?.parse().ok()?;
-        match if major > 20 { major - 10 } else { major } {
-            16 => Some(&BASELINE_2026),
-            15 => Some(&BASELINE_2025),
+        match argus_domain::rules::season(patch)? {
+            2026 => Some(&BASELINE_2026),
+            2025 => Some(&BASELINE_2025),
             _ => None,
         }
     }

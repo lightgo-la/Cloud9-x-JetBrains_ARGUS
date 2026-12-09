@@ -94,8 +94,18 @@ let stop = null; // the AbortController of the running import, from its first mo
 export const status = () => now;
 export const cancel = () => stop?.abort(new ImportError("canceled", "canceled"));
 
-/** Is the second Wasm file there? (A checkout that was not built again has none.) */
-export const available = async () => !!(await own("server/pkg/argus_import_bg.wasm"));
+/** Is the second Wasm file there? (A checkout that was not built again has none.) Asked with every look at the progress: once there, it stays. */
+let built = false;
+export const available = async () => (built ||= !!(await own("server/pkg/argus_import_bg.wasm")));
+
+/**
+ * The old library comes back if the swap below was cut short (the program was closed, or Windows refused both renames): without it the
+ * app would show no library, and the next import would delete the last copy.
+ */
+export async function recover(library) {
+  const old = `${library}.argus-old`;
+  if (now.state !== "running" && !existsSync(library) && existsSync(old)) await move(old, library);
+}
 
 /** Starts an import of the data in `dir` to `library`. Throws at once if that cannot work; after that `status()` tells how it goes. */
 export async function begin(dir, library) {
@@ -104,6 +114,7 @@ export async function begin(dir, library) {
   stop = new AbortController();
   const { signal } = stop;
   try {
+    await recover(library).catch(() => {});
     const data = await dataIn(path.resolve(dir));
     if (!data) throw new ImportError("not_found", `${dir}: no ${LISTS[0]} in it`);
     const repo = repositoryOf(library);
@@ -137,6 +148,7 @@ async function run(data, library, lists, signal) {
         const w = new Worker(code.toString("utf8"), { eval: true, workerData: { module, glue: glue.toString("utf8"), job } });
         w.on("message", onMessage);
         w.on("error", (e) => reject(new ImportError("internal", e.message)));
+        w.on("exit", (code) => reject(new ImportError("internal", `a worker stopped (${code})`))); // without an answer it would run for ever; after one, nothing
         workers.push(w);
         return w;
       };
@@ -182,12 +194,18 @@ async function run(data, library, lists, signal) {
   }
 }
 
-/** Games in the library, or null. */
+/** Games in the library, or null. The page asks twice a second during an import: the index is read again only when it changed. */
+let info = { key: "", value: null };
 export async function libraryInfo(library) {
   try {
     const file = path.join(library, "index.json");
-    const j = JSON.parse(await readFile(file, "utf8"));
-    return { games: j.games.length, teams: j.teams.length, last: j.games[0]?.date ?? null, imported: (await stat(file)).mtime.toISOString().slice(0, 10) };
+    const { mtimeMs, size } = await stat(file);
+    const key = `${file}|${mtimeMs}|${size}`;
+    if (key !== info.key) {
+      const j = JSON.parse(await readFile(file, "utf8"));
+      info = { key, value: { games: j.games.length, teams: j.teams.length, last: j.games[0]?.date ?? null, imported: new Date(mtimeMs).toISOString().slice(0, 10) } };
+    }
+    return info.value;
   } catch {
     return null;
   }

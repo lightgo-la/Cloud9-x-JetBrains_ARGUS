@@ -192,3 +192,24 @@ Measured on GitHub Pages with Edge (Lighthouse could not be downloaded here), th
 * Unchanged and fine: first content in 0.6 s (1.1 s on slow 4G with a slow phone CPU), contrast without a failure, no console errors, HTTPS with HSTS, gzip.
 
 Node 92 and browser 412 checks pass.
+
+## Addition of 2026-12-09: review of all code
+
+Three independent reviews (Rust; page; server, CI and scripts) gave 45 findings. Each was checked against the code before anything was changed.
+
+* **Speed:** every loaded file analysed both teams again: 77 professional games took 800 ms instead of 110. The engine now works out the teams when they are needed and
+  keeps each team's profile until the games change; the scenario step asked for the same profile two or three times per change (9 ms each, now 0.1). The role filter
+  of the champion list redrew the whole page, and the side filter of the map recomputed it; both only draw now.
+* **Damaged files:** a length of days (up to 49) made every analysis walk it in 10 s steps; games over four hours are refused, and a GRID clock past that is ignored.
+  The draft search could spend twice its budget; deepening now shares one.
+* **Tests and this computer:** two server tests passed the shell's OpenAI and Gemini keys and `ARGUS_*` settings to the server; a test that only borrowed a validator read
+  and could move the real settings file. All test servers now get one cleaned environment, and the server reads its settings when it starts, not when it is imported.
+* **Server:** an import cut short between two renames could leave no library; it is put back. The key test accepted a plain form post; it needs JSON like every other
+  route. The one-time move of the settings file is atomic. The progress poll no longer reads the 640 KB import engine and the index twice a second.
+* **CI:** the cache stored test leftovers with the build (about 100 MB of packed Node and browser profiles); a re-run of an old push would have published it again.
+* **Page:** going back to the samples while files were loading could delete the files; the stored files were deleted after the samples were shown, so a quick reload
+  brought them back. Unfolded plan phases closed on every change. The vision card called the average of the loaded teams a league average.
+* **Kept as it was:** comments that explain where a rule comes from; the AI features and the notes on tools used. Not done: a faster replay walk (about 0.1 s per game) and
+  smaller duplications such as two formatters of gold.
+
+Rust 116, Node 93 and browser 410 checks pass; QC 2,000 runs without a failure; all 63 tournament files are read.

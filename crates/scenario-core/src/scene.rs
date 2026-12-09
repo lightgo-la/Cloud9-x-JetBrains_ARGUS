@@ -253,7 +253,7 @@ impl Stage<'_> {
             return beside(side.fountain(), role, team, 250.0);
         }
         if role == JUNGLE && t < 1200.0 {
-            let (first, end) = (rules::SEASON_2026.camps as f32 / 1000.0, self.clear_end[team]);
+            let (first, end) = (rules::CAMP_FIRST_SPAWN as f32 / 1000.0, self.clear_end[team]);
             if team == 1
                 && let Some(p) = self.path.filter(|p| t < end.min((p.len() * STEP_S) as f32))
             {

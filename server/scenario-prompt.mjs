@@ -1,5 +1,6 @@
 // AI scenario generation: JSON schema (structured outputs) + system prompt + validation.
 // The `plan` enums must match crates/scenario-core/src/plan.rs exactly — the simulator runs them.
+import { LANG } from "./assist-prompt.mjs";
 
 const E = (values) => ({ type: "string", enum: values });
 
@@ -14,7 +15,7 @@ export const PLAN_ENUMS = {
   late_formation: ["one_three_one", "one_four", "grouped"],
   tempo: ["early", "balanced", "scaling"],
 };
-export const PHASE_WINDOWS = ["0:00-4:00", "4:00-14:00", "14:00-20:00", "20:00+"];
+const PHASE_WINDOWS = ["0:00-4:00", "4:00-14:00", "14:00-20:00", "20:00+"];
 const PLAN_FIELDS = [...Object.keys(PLAN_ENUMS), "lane_swap"];
 
 const strings = { type: "array", items: { type: "string" } };
@@ -57,7 +58,7 @@ export const SCENARIO_SCHEMA = {
   },
 };
 
-export const SCENARIO_SYSTEM = `You design strategic game plans for a professional League of Legends team that uses ARGUS.
+const SCENARIO_SYSTEM = `You design strategic game plans for a professional League of Legends team that uses ARGUS.
 
 The request carries <argus_context> JSON: the opponent's scouted tendencies (jungle start side, level-1 invade rate, first-gank lanes and timing, pre-objective vision, lane swaps, late-game formation shares), both compositions from the current draft with roles (roles without a pick are unknown), the matchup, and possibly the coaches' intent.
 
@@ -72,7 +73,6 @@ What 3,092 professional team games (2025-2026) show, so that you do not promise 
 
 Ground every scenario in the context: "evidence" lists the figures (with sample sizes) that motivate it, and the plan must not contradict them. Mark anything that relies on general game knowledge rather than the data as such. Phases give 2-4 concrete actions per window. When you write Korean, call champions by the names in \`champion_names_ko\`. Keep titles under eight words and summaries to one or two sentences.`;
 
-const LANG = { en: "English", ko: "Korean" };
 
 export function scenarioRequest({ context, lang, count, intent }) {
   const system = [

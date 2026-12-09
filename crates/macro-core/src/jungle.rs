@@ -81,7 +81,7 @@ pub struct JungleReport {
     pub botside: usize,
     pub unknown_start: usize,
     pub invades: usize,
-    /// First lane visit per lane (top, mid, bot) in `[1:55, 8:00]`.
+    /// First lane visit per lane (top, mid, bot), from a minute after the camps spawn until 8:00.
     pub first_gank: [usize; 3],
     pub no_gank: usize,
     pub mean_first_gank_s: [f32; 3],

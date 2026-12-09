@@ -464,7 +464,7 @@ fn plan_objectives(duration: u32, rng: &mut Rng) -> Vec<Objective> {
             }
         }
     };
-    chain(Monster::Dragon, DRAGON_FIRST_SPAWN, Some(|ks| dragon_respawn(ks.iter().copied())), (30_000, 120_000), rng);
+    chain(Monster::Dragon, DRAGON_FIRST_SPAWN, Some(|ks| dragon_respawn(&argus_domain::rules::CURRENT, ks.iter().copied())), (30_000, 120_000), rng);
     chain(Monster::Grubs, GRUBS_SPAWN, None, (20_000, 60_000), rng);
     chain(Monster::Herald, HERALD_SPAWN, None, (20_000, 80_000), rng);
     chain(Monster::Baron, BARON_FIRST_SPAWN, Some(|_| BARON_RESPAWN), (60_000, 300_000), rng);

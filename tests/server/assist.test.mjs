@@ -11,6 +11,7 @@ import { startMock } from "./mock_anthropic.mjs";
 import { billed, costUsd, UsageMeter } from "../../server/pricing.mjs";
 import { forClaude } from "../../server/providers.mjs";
 import { validateAssist } from "../../server/server.mjs";
+import { cleanEnv } from "../web/cdp.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PORT = 18765;
@@ -21,11 +22,8 @@ let mock, proc;
 before(async () => {
   mock = await startMock();
   rmSync(LOCAL, { force: true });
-  const env = { ...process.env, PORT: String(PORT), ANTHROPIC_BASE_URL: `http://127.0.0.1:${mock.port}`, ANTHROPIC_API_KEY: "test-key", ARGUS_LOCAL_CONFIG: LOCAL };
-  // Never let tests pick up a real credential, proxy or injected header from the shell
-  // (an IDE agent shell can carry ANTHROPIC_AUTH_TOKEN / ANTHROPIC_CUSTOM_HEADERS).
-  Object.assign(env, { APPDATA: path.join(ROOT, "target/empty-home"), XDG_CONFIG_HOME: path.join(ROOT, "target/empty-home") });
-  for (const k of ["ANTHROPIC_CONFIG_DIR", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_IDENTITY_TOKEN", "ANTHROPIC_IDENTITY_TOKEN_FILE"]) delete env[k];
+  // Never a real credential, proxy, injected header, model or library from the shell (an IDE agent shell can carry them).
+  const env = { ...cleanEnv(), PORT: String(PORT), ANTHROPIC_BASE_URL: `http://127.0.0.1:${mock.port}`, ANTHROPIC_API_KEY: "test-key", ARGUS_LOCAL_CONFIG: LOCAL, APPDATA: path.join(ROOT, "target/empty-home"), XDG_CONFIG_HOME: path.join(ROOT, "target/empty-home") };
   proc = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
   await new Promise((resolve, reject) => {
     proc.stdout.on("data", (d) => String(d).includes("ARGUS on") && resolve());
@@ -82,7 +80,7 @@ test("static files are compressed when the browser can, and carry the security h
 });
 
 test("a second server on the same port explains itself", async () => {
-  const p = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env: { ...process.env, PORT: String(PORT), ANTHROPIC_API_KEY: "test-key", ARGUS_LOCAL_CONFIG: LOCAL }, stdio: ["ignore", "ignore", "pipe"] });
+  const p = spawn(process.execPath, [path.join(ROOT, "server/server.mjs")], { env: { ...cleanEnv(), PORT: String(PORT), ANTHROPIC_API_KEY: "test-key", ARGUS_LOCAL_CONFIG: LOCAL }, stdio: ["ignore", "ignore", "pipe"] });
   let err = "";
   p.stderr.on("data", (d) => (err += d));
   assert.equal(await new Promise((r) => p.on("close", r)), 1);
@@ -213,6 +211,8 @@ test("rejects cross-site, DNS-rebinding, non-JSON and oversized requests", async
   assert.equal((await post({ "content-type": "application/json", origin: "https://evil.example" })).status, 403);
   assert.equal((await post({ "content-type": "application/json", "sec-fetch-site": "cross-site" })).status, 403);
   assert.equal((await post({ "content-type": "text/plain", origin: BASE })).status, 415, "simple (no-preflight) requests are refused");
+  const test = await fetch(`${BASE}/api/settings/test`, { method: "POST", headers: { "content-type": "text/plain", origin: BASE }, body: '{"deep":true}' });
+  assert.equal(test.status, 415, "nor may a form start a paid test of the key");
   // DNS rebinding: a foreign hostname resolving to 127.0.0.1 arrives with its own Host header.
   const rebind = await new Promise((resolve) => {
     const r = require_http().request({ host: "127.0.0.1", port: PORT, path: "/api/assist", method: "POST", headers: { host: `evil.example:${PORT}`, "content-type": "application/json" } }, (res) => resolve(res.statusCode));

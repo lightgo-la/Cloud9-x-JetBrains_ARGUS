@@ -9,6 +9,7 @@
 //   [[midfallback]]  a fallback in the middle of the text: the second model writes on ([[restart]]: starts over)
 //   [[overloaded]]   some text, then an error event; [[dropped]]: some text, then the connection closes
 //   [[slow]]     text deltas 150 ms apart (for abort tests; scenarios too)
+//   [[badjson]], [[truncate]]  scenarios: output that is not valid JSON, or cut off at max_tokens
 //   otherwise    an empty-text thinking block, then a Markdown echo of what was received
 //
 // Like the real API on accounts created since 2026-08-31, a replayed thinking block is accepted only

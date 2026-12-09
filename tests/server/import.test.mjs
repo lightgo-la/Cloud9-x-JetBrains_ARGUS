@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { cleanPath, dataIn, findData, repositoryOf } from "../../server/import.mjs";
-import { ROOT, SERVER } from "../web/cdp.mjs";
+import { cleanPath, dataIn, findData, recover, repositoryOf } from "../../server/import.mjs";
+import { cleanEnv, ROOT, SERVER } from "../web/cdp.mjs";
 
 const PORT = 18767;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -31,7 +31,7 @@ async function finished() {
 before(async () => {
   execFileSync("cargo", ["run", "--quiet", "-p", "argus-grid", "--example", "made_up_data", "--", DATA, "12"], { cwd: ROOT, stdio: ["ignore", "inherit", "inherit"] });
   mkdirSync(path.join(TMP, ".git"));
-  const env = { ...process.env, PORT: String(PORT), ARGUS_NO_OPEN: "1", ARGUS_LIBRARY: LIB, ARGUS_LOCAL_CONFIG: path.join(TMP, "settings.json"), HOME: TMP, USERPROFILE: TMP, OneDrive: "", STL_DATA_DIR: "" };
+  const env = { ...cleanEnv(), PORT: String(PORT), ARGUS_NO_OPEN: "1", ARGUS_LIBRARY: LIB, ARGUS_LOCAL_CONFIG: path.join(TMP, "settings.json"), HOME: TMP, USERPROFILE: TMP, OneDrive: "", STL_DATA_DIR: "" };
   proc = spawn(...SERVER, { env, cwd: TMP, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((resolve, reject) => {
     proc.stdout.on("data", (d) => String(d).includes("ARGUS on") && resolve());
@@ -54,6 +54,18 @@ test("the data is found where people put it", async () => {
   const s = await get("?search");
   assert.ok(s.available && s.state === "idle" && s.library === null);
   assert.ok(s.folders.includes(DATA), s.folders.join());
+});
+
+test("a library swap that was cut short is put right, and a complete one is left alone", async () => {
+  const lib = path.join(TMP, "swap"), old = `${lib}.argus-old`;
+  mkdirSync(old, { recursive: true });
+  writeFileSync(path.join(old, "index.json"), "{}");
+  await recover(lib);
+  assert.ok(existsSync(path.join(lib, "index.json")) && !existsSync(old));
+  mkdirSync(old);
+  await recover(lib);
+  assert.ok(existsSync(old), "with a library in place the old copy is not used");
+  rmSync(lib, { recursive: true }), rmSync(old, { recursive: true });
 });
 
 test("pasted paths are understood", () => {

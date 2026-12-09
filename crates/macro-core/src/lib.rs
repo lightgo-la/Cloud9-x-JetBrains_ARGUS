@@ -1,7 +1,7 @@
 //! MacroCore — spatial and temporal pattern extraction from match timelines.
 //!
-//! All analyses take the full match list plus a team name and look only at
-//! games that team played, on whichever side it played them.
+//! The analyses take the games of one team (`team_games`), on whichever side it played them;
+//! `team_profile` takes the full match list and a team name.
 
 pub mod baseline;
 pub mod heatmap;

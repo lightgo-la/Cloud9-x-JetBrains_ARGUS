@@ -5,14 +5,7 @@ use argus_domain::Role;
 use serde::Serialize;
 use std::collections::HashMap;
 
-pub const ATTR_NAMES: [&str; 7] = ["phys", "magic", "tank", "cc", "clear", "side", "early"];
-pub const PHYS: usize = 0;
-pub const MAGIC: usize = 1;
-pub const TANK: usize = 2;
-pub const CC: usize = 3;
-pub const CLEAR: usize = 4;
-pub const SIDE: usize = 5;
-pub const EARLY: usize = 6;
+pub use argus_domain::attrs::*;
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Champion {

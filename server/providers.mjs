@@ -144,7 +144,7 @@ export function openaiInput(messages) {
   });
 }
 
-export function geminiInput(messages) {
+function geminiInput(messages) {
   const text = (t) => ({ type: "text", text: t });
   return messages.flatMap((m) => {
     if (m.role === "user") return [{ type: "user_input", content: parts(m.content).map(text) }];
@@ -154,7 +154,7 @@ export function geminiInput(messages) {
 
 // ------------------------------------------------------------------ requests
 
-export function openaiBody({ model, effort, system, messages, schema }) {
+function openaiBody({ model, effort, system, messages, schema }) {
   return {
     model,
     store: false,
@@ -167,7 +167,7 @@ export function openaiBody({ model, effort, system, messages, schema }) {
   };
 }
 
-export function geminiBody({ model, effort, system, messages, schema }) {
+function geminiBody({ model, effort, system, messages, schema }) {
   const instruction = parts(system).join("\n\n");
   return {
     model,
