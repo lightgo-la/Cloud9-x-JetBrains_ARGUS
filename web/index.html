@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="booting">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,6 +16,7 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23191919'/%3E%3Cpath d='M4 16q12-13 24 0q-12 13-24 0z' fill='none' stroke='%23338ced' stroke-width='3'/%3E%3Ccircle cx='16' cy='16' r='4' fill='%23e76624'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
+  <noscript><style>html.booting body > * { visibility: visible; animation: none; } .boot { display: none; }</style></noscript>
   <!-- Everything the first screen needs, asked for at once instead of one after the other. -->
   <link rel="modulepreload" href="app.js">
   <link rel="modulepreload" href="core.js">
@@ -43,6 +44,10 @@
   <link rel="preload" href="pkg/argus_wasm_bg.wasm" as="fetch" type="application/wasm" crossorigin>
 </head>
 <body>
+  <!-- Shown until the page is drawn: it appears all at once instead of growing under the reader's eyes. -->
+  <div class="boot" aria-hidden="true">ARGUS</div>
+  <noscript><p class="noscript">ARGUS needs JavaScript. · ARGUS는 자바스크립트가 켜져 있어야 작동합니다.</p></noscript>
+  <a class="skip" href="#content" data-i18n="skip"></a>
   <div id="bg-layer" aria-hidden="true"></div>
   <div id="bg-dim" aria-hidden="true"></div>
 
@@ -122,8 +127,9 @@
   </section>
   <div id="error" class="error" role="alert" hidden></div>
 
+  <main id="content" tabindex="-1">
   <!-- ============================ 1 · SCOUT ============================ -->
-  <main id="tab-macro" role="tabpanel" aria-labelledby="step-macro" class="tab on">
+  <section id="tab-macro" role="tabpanel" aria-labelledby="step-macro" class="tab on">
     <section class="controls row">
       <div class="field"><span data-i18n="analyse"></span>
         <div class="seg" id="m-who" data-value="them">
@@ -179,10 +185,10 @@
       <summary data-i18n="per_game"></summary>
       <div id="m-table"></div>
     </details>
-  </main>
+  </section>
 
   <!-- ============================ 2 · DRAFT ============================ -->
-  <main id="tab-draft" role="tabpanel" aria-labelledby="step-draft" class="tab">
+  <section id="tab-draft" role="tabpanel" aria-labelledby="step-draft" class="tab">
     <section class="controls row">
       <span class="group-label" data-i18n="series"></span>
       <label><span data-i18n="mode"></span>
@@ -225,7 +231,7 @@
 
       <div class="panel pool-panel">
         <div class="row">
-          <input id="d-search" type="search" data-i18n-ph="search">
+          <input id="d-search" type="search" data-i18n-ph="search" data-i18n-label="search_label">
           <div id="d-roles" class="chips"></div>
         </div>
         <p class="pool-key small muted"><span class="them" aria-hidden="true">3</span><span data-i18n="pl_key_them"></span> <span class="us" aria-hidden="true">3</span><span data-i18n="pl_key_us"></span></p>
@@ -257,10 +263,10 @@
       <div class="panel" id="d-comp-blue"></div>
       <div class="panel" id="d-comp-red"></div>
     </section>
-  </main>
+  </section>
 
   <!-- ============================ 3 · SCENARIOS ============================ -->
-  <main id="tab-scenarios" role="tabpanel" aria-labelledby="step-scenarios" class="tab">
+  <section id="tab-scenarios" role="tabpanel" aria-labelledby="step-scenarios" class="tab">
     <section class="sc-grid">
       <div class="panel sc-setup">
         <h2 data-i18n="sc_inputs"></h2>
@@ -290,10 +296,10 @@
         <div id="sc-list" class="sc-cards"></div>
       </div>
     </section>
-  </main>
+  </section>
 
   <!-- ============================ 4 · SIMULATE ============================ -->
-  <main id="tab-simulate" role="tabpanel" aria-labelledby="step-simulate" class="tab">
+  <section id="tab-simulate" role="tabpanel" aria-labelledby="step-simulate" class="tab">
     <section class="sim-grid">
       <div class="panel sim-setup">
         <h2 data-i18n="sim_pick"></h2>
@@ -358,6 +364,8 @@
         </div>
       </div>
     </section>
+  </section>
+
   </main>
 
   <footer class="foot small muted">

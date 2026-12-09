@@ -176,3 +176,19 @@ Not checked: the programs for macOS and Linux outside the workflow. The programs
 * **Not built: ban habits in the recommendations.** The champions professionals fight over contain 64.7 % of 13,050 bans among the first ten; with the team's own earlier bans it is 66.5 %.
 
 Rust 115, Node 90 and browser 409 checks pass.
+
+### The public site
+
+Measured on GitHub Pages with Edge (Lighthouse could not be downloaded here), then fixed:
+
+* **Layout shift** was 0.98 at 1366 x 768 and 0.47 at 1920 x 1080 (good is below 0.1): the introduction appeared above the map after the script had run, and the cards
+  grew when the samples arrived. The page is now drawn before it is shown, with a CSS fallback after six seconds and a notice without JavaScript. Shift 0.000 at four
+  sizes, also on a phone with a slowed CPU; first paint about 0.1 s on a laptop. `public_e2e` checks it.
+* **Mixed versions:** GitHub Pages lets browsers keep each file for ten minutes, and the names never changed, so a new `app.js` could meet the old engine after a deployment.
+  `server/build-site.mjs` now puts all code under `b/<commit>/`; the deployment keeps the last five versions for pages still in browsers. Rehearsed on made-up versions:
+  five stay, a version deployed again counts as the newest, and old top-level code is removed. CI runs `public_e2e` on the site as it is published.
+* **A wrong address** gets a page in both languages that leads back, instead of GitHub's.
+* **Accessibility:** a skip link to the step on screen, one `main`, and a name for the champion search.
+* Unchanged and fine: first content in 0.6 s (1.1 s on slow 4G with a slow phone CPU), contrast without a failure, no console errors, HTTPS with HSTS, gzip.
+
+Node 92 and browser 412 checks pass.

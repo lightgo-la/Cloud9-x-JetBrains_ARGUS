@@ -136,6 +136,8 @@ function wire() {
   $("d-next").onclick = () => act(nextGame);
   for (const id of ["d-mode", "d-bo", "d-side", "d-first"]) $(id).onchange = settingsChanged;
   // Back and forward: the address names the step.
+  // The skip link goes to the step on screen without touching the hash, which names the step.
+  document.querySelector(".skip").onclick = (e) => { e.preventDefault(); $("content").focus(); };
   window.addEventListener("hashchange", () => {
     const step = STEPS.find((s) => new URLSearchParams(location.hash.slice(1)).has(s));
     if (step && step !== currentTab) switchTab(step);
@@ -188,14 +190,22 @@ async function boot() {
     await runHashHooks(hash);
     window.__argus = { A, S, map, assist: assistDebug, assistContext, scenarios: scenarioDebug, replay: replayDebug, settings: settingsDebug, report: reportDebug, switchTab, setAssistOpen }; // for automated checks
     document.body.dataset.usable = "1";
+    reveal();
     samplesLoaded = loadRest?.() ?? samplesLoaded;
     enableDemo(fillSteps);
     await samplesLoaded;
     document.body.dataset.ready = "1"; // everything has arrived (for automated checks)
   } catch (e) {
+    reveal();
     showError(e);
     console.error(e);
   }
+}
+
+/** The first screen is drawn: show it at once. */
+function reveal() {
+  if (!document.documentElement.classList.contains("booting")) return;
+  document.documentElement.classList.remove("booting");
 }
 
 boot();

@@ -1,5 +1,6 @@
 // The public site as a stranger finds it: plain files without the ARGUS server, as on GitHub Pages.
-//   node tests/web/public_e2e.mjs
+//   node tests/web/public_e2e.mjs                 (web/ as it is)
+//   SITE=target/site node tests/web/public_e2e.mjs (as it is published: node server/build-site.mjs)
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
@@ -10,15 +11,18 @@ const PORT = 18790, CDP_PORT = 9341;
 const C = checker();
 const check = C.check;
 const TYPES = { html: "text/html", js: "text/javascript", css: "text/css", wasm: "application/wasm", json: "application/json", png: "image/png" };
+const DIR = path.resolve(ROOT, process.env.SITE ?? "web");
 const site = createServer((req, res) => {
   const { pathname } = new URL(req.url, "http://x");
   if (req.method !== "GET") return res.writeHead(405).end(); // GitHub Pages answers like this
   try {
     const file = pathname === "/" ? "/index.html" : pathname;
-    const body = readFileSync(path.join(ROOT, "web", file));
+    const body = readFileSync(path.join(DIR, file));
     res.writeHead(200, { "content-type": TYPES[file.split(".").pop()] ?? "text/plain" }).end(body);
   } catch {
-    res.writeHead(404).end();
+    let page = "";
+    try { page = readFileSync(path.join(DIR, "404.html")); } catch { /* web/ as it is has a template only */ }
+    res.writeHead(404, { "content-type": "text/html" }).end(page);
   }
 });
 await new Promise((r) => site.listen(PORT, "127.0.0.1", r));
@@ -41,7 +45,19 @@ try {
   const tab = (name) => ev(`(window.__argus.switchTab("${name}"), true)`);
   const url = `http://127.0.0.1:${PORT}/`;
 
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `window.__shift = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__shift += e.value; }).observe({ type: "layout-shift", buffered: true });` });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 768, deviceScaleFactor: 1, mobile: false });
   check("the page opens without a server", !!(await open(url)));
+  check("nothing jumps while the first screen arrives (layout shift below 0.1)", (await ev(`window.__shift`)) < 0.1, await ev(`window.__shift`));
+  await send("Emulation.clearDeviceMetricsOverride");
+  const code = await ev(`[...new Set(performance.getEntriesByType("resource").map((r) => new URL(r.name).pathname).filter((p) => /\.(js|css|wasm)$/.test(p)).map((p) => p.split("/").slice(0, -1).join("/")))]`);
+  check(process.env.SITE ? "all code comes from the folder of one version" : "the code comes from the page's folder", process.env.SITE ? code.every((d) => /^\/b\/[0-9a-f]{12}(\/pkg)?$/.test(d)) && code.length === 2 : code.every((d) => d === "" || d === "/pkg"), code.join());
+  check("a skip link leads to the step on screen without changing it", await ev(`(() => { const a = document.querySelector(".skip"), before = location.hash; a.focus(); const shown = a.getBoundingClientRect().top >= 0; a.click(); return shown && document.activeElement.id === "content" && location.hash === before && document.querySelectorAll("main").length === 1 && document.querySelector("#content .tab.on") !== null; })()`));
+  if (process.env.SITE) {
+    const lost = await fetch(`${url}no/such/page`);
+    const page = await lost.text();
+    check("a wrong address gets a page that leads back", lost.status === 404 && page.includes('href="/Cloud9-x-JetBrains_ARGUS/"') && /없는 페이지/.test(page));
+  }
   check("the introduction is shown on the first visit", (await visible("intro")) && /League of Legends/.test(await text("intro-body")) && /made-up/.test(await text("intro-data")));
   check("the footer links the source and carries the Riot notice", (await ev(`document.querySelector(".foot a").href`)).startsWith("https://github.com/") && /isn't endorsed by Riot Games/.test(await ev(`document.querySelector(".foot").textContent`)));
   check("preview for shared links: description and an image that exists", await ev(`(async () => { const m = (p) => document.querySelector(\`meta[property="\${p}"]\`).content; const r = await fetch(m("og:image").split("/").pop()); const b = await createImageBitmap(await r.blob()); return document.querySelector('meta[name="description"]').content.length > 50 && b.width === 1200 && b.height === 630 })()`));
