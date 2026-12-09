@@ -62,9 +62,7 @@ export function updatePerf() {
   $("perf").textContent = t("perf", { p: fmt(S.parseMs), c: fmt(S.computeMs), r: fmt(S.renderMs) });
 }
 
-export function option(value, label, selected) {
-  return `<option value="${esc(value)}"${selected ? " selected" : ""}>${esc(label)}</option>`;
-}
+export { option } from "./dom.js";
 
 export function stackBar(parts) {
   const total = parts.reduce((a, p) => a + p.v, 0) || 1;

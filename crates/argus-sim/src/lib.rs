@@ -755,8 +755,16 @@ pub fn sample_league(games_per_pair: usize, seed: u64) -> Vec<SimGame> {
 }
 
 /// What a schedule adds to the demo games, without touching how they were played: a date (a game day a week, each pair two days apart),
-/// the winner (more kills; then more dragons; then blue) and a change of players (Red Lynx has had a new top laner for its last six games).
+/// the winner (more barons; then more dragons; then more kills; then blue: objectives decide professional games more than kills), the bans
+/// of every team's planted habit (`BAN_HABITS`) and a change of players (Red Lynx has had a new top laner for its last six games).
 /// The analyses read the same positions and events as before.
+/// Planted ban habits of the sample teams: mostly the champions their opponents like.
+pub const BAN_HABITS: [(&str, &[&str]); 3] = [
+    ("Team Azure", &["Lee Sin", "Nidalee", "Akali", "Kalista", "Draven", "Camille", "Jayce", "Elise", "Yone", "Ornn"]),
+    ("Red Lynx", &["Azir", "Orianna", "Vi", "Sejuani", "Kai'Sa", "Jinx", "Maokai", "Rumble", "Zeri", "Taliyah"]),
+    ("Stormbreak", &["Jayce", "Camille", "Akali", "LeBlanc", "Lee Sin", "Kai'Sa", "Renekton", "Aatrox", "Xayah", "Syndra"]),
+];
+
 pub fn add_schedule(games: &mut [SimGame]) {
     const FIRST_DAY_MS: u64 = 1_767_607_200_000; // 2026-01-05 10:00 UTC
     const DAY_MS: u64 = 86_400_000;
@@ -764,14 +772,22 @@ pub fn add_schedule(games: &mut [SimGame]) {
         let (pair, number) = g.doc.game_id.strip_prefix("ARGUS-S").and_then(|s| s.split_once("-G")).map_or((0, 1), |(p, n)| (p.parse::<u64>().unwrap_or(0), n.parse::<u64>().unwrap_or(1)));
         let pair = [12, 13, 23].iter().position(|&p| p == pair).unwrap_or(0) as u64;
         g.doc.info.date = argus_domain::adapter::iso_time(FIRST_DAY_MS + ((number - 1) * 7 + pair * 2) * DAY_MS);
-        let count = |kind: &str, side: Side| {
-            g.doc.events.iter().filter(|e| e.kind == kind).filter(|e| match kind {
-                "champion-kill" => e.player_id.as_deref().is_some_and(|p| p.starts_with(if side == Side::Blue { 'b' } else { 'r' })),
-                _ => e.team_side.as_deref() == Some(if side == Side::Blue { "blue" } else { "red" }) && e.monster.as_deref() == Some("dragon"),
-            }).count()
-        };
-        let score = |s| (count("champion-kill", s), count("monster-killed", s));
+        let side_name = |side: Side| if side == Side::Blue { "blue" } else { "red" };
+        let monsters = |side: Side, monster: &str| g.doc.events.iter().filter(|e| e.kind == "monster-killed" && e.team_side.as_deref() == Some(side_name(side)) && e.monster.as_deref() == Some(monster)).count();
+        let kills = |side: Side| g.doc.events.iter().filter(|e| e.kind == "champion-kill" && e.player_id.as_deref().is_some_and(|p| p.starts_with(if side == Side::Blue { 'b' } else { 'r' }))).count();
+        let score = |s| (monsters(s, "baron"), monsters(s, "dragon"), kills(s));
         g.doc.info.winner = Some(if score(Side::Red) > score(Side::Blue) { Side::Red } else { Side::Blue });
+        // Bans in the professional order (blue, red, blue, ...), from each team's habit, never a champion of this game or one banned already.
+        let picked: Vec<String> = g.doc.players.iter().map(|p| p.champion.clone()).collect();
+        let habits = Side::BOTH.map(|s| g.doc.teams.iter().find(|t| t.side == side_name(s)).and_then(|t| BAN_HABITS.iter().find(|h| h.0 == t.name)).map_or(&[][..], |h| h.1));
+        let mut draft: Vec<argus_domain::DraftMove> = Vec::new();
+        for turn in 0..10 {
+            let side = Side::BOTH[turn % 2];
+            if let Some(c) = habits[side.index()].iter().find(|c| !picked.iter().any(|p| p == *c) && !draft.iter().any(|d| d.champion == **c)) {
+                draft.push(argus_domain::DraftMove { side, ban: true, champion: (*c).into() });
+            }
+        }
+        g.doc.info.draft = draft;
     }
     let mut lynx: Vec<usize> = (0..games.len()).filter(|&i| games[i].doc.teams.iter().any(|t| t.name == "Red Lynx")).collect();
     lynx.sort_by(|&a, &b| games[a].doc.info.date.cmp(&games[b].doc.info.date));
@@ -796,6 +812,9 @@ mod tests {
         for (a, b) in plain.iter().zip(&dressed) {
             assert_eq!(serde_json::to_string(&a.doc.events).unwrap(), serde_json::to_string(&b.doc.events).unwrap());
             assert!(b.doc.info.date.starts_with("2026-") && b.doc.info.winner.is_some());
+            let bans: Vec<&str> = b.doc.info.draft.iter().map(|d| d.champion.as_str()).collect();
+            assert_eq!(bans.len(), 10, "{bans:?}");
+            assert!(bans.iter().all(|c| !b.doc.players.iter().any(|p| p.champion == *c)), "a banned champion was played");
         }
         let lynx_top = |g: &SimGame| g.doc.players.iter().find(|p| p.role == "top" && g.doc.teams.iter().any(|t| t.name == "Red Lynx" && t.side == p.side)).map(|p| p.name.clone());
         let names: Vec<_> = dressed.iter().filter_map(lynx_top).collect();

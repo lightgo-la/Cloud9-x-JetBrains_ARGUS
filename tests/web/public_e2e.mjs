@@ -65,6 +65,8 @@ try {
   // The samples have a schedule: dates, results and a new top laner of Red Lynx.
   const sched = await ev(`(() => { const rows = [...document.querySelectorAll("#m-table tbody tr")].map((r) => [...r.cells].map((c) => c.textContent)); return { rows: rows.length, first: rows[0], former: [...document.querySelectorAll("#m-played .former")].map((e) => e.textContent) }; })()`);
   check("the sample games have a date, an opponent and a result", sched.rows === 16 && /^2026-\d\d-\d\d$/.test(sched.first[0]) && ["Team Azure", "Stormbreak"].includes(sched.first[1]) && /^(Won|Lost)$/.test(sched.first[2]), JSON.stringify(sched.first));
+  const bans = await ev(`[...document.querySelectorAll("#m-played .bans .list")].map((e) => e.textContent)`);
+  check("... their bans, the planted habit first", bans.length === 2 && /^Azir 14 Kai'Sa 14 Sejuani 14 Vi 14/.test(bans[0].replace(/\s+/g, " ").trim()), bans.join(" | "));
   check("... and a player who has left is told apart", sched.former.length === 1 && /^Tusk10 games · not in the last 5 games/.test(sched.former[0]), sched.former.join());
 
   // The map stresses one path per side.

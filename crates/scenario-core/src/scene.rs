@@ -548,7 +548,11 @@ fn tell(inp: &SimInput, o: &GameOut, paths: &Paths, luck: u64) -> Replay {
     let home = st.recalls(seconds, &events);
 
     // Walk ------------------------------------------------------------
-    let away = |list: &[(usize, f32, f32)], i: usize, t: f32| list.iter().any(|d| d.0 == i && t >= d.1 && t < d.2);
+    // Every player's own deaths, recalls and orders: each second looks at a few entries instead of everybody's (2,100 seconds x 10 players).
+    let of = |list: &[(usize, f32, f32)]| -> [Vec<(f32, f32)>; PLAYERS] { std::array::from_fn(|i| list.iter().filter(|d| d.0 == i).map(|d| (d.1, d.2)).collect()) };
+    let (dead_of, home_of) = (of(&dead), of(&home));
+    let orders_of: [Vec<(f32, f32, Coord)>; PLAYERS] = std::array::from_fn(|i| st.orders.iter().filter(|o| o.2 == i).map(|o| (o.0, o.1, o.3)).collect());
+    let away = |list: &[(f32, f32)], t: f32| list.iter().any(|d| t >= d.0 && t < d.1);
     let mut now: [Coord; PLAYERS] = std::array::from_fn(|i| st.usual(i / 5, i % 5, 0.0));
     let mut ways: [(Coord, Vec<Coord>); PLAYERS] = std::array::from_fn(|i| (now[i], Vec::new()));
     let end = seconds as usize / STEP_S * STEP_S;
@@ -557,16 +561,16 @@ fn tell(inp: &SimInput, o: &GameOut, paths: &Paths, luck: u64) -> Replay {
         let t = second as f32;
         for (i, p) in now.iter_mut().enumerate() {
             let (team, role) = (i / 5, i % 5);
-            if away(&dead, i, t) || away(&home, i, t) {
+            if away(&dead_of[i], t) || away(&home_of[i], t) {
                 *p = beside(st.sides[team].fountain(), role, team, 250.0);
                 ways[i].1.clear();
                 continue;
             }
             // Eight seconds on the spot before a recall.
-            if home.iter().any(|h| h.0 == i && t >= h.1 - 8.0 && t < h.1) {
+            if home_of[i].iter().any(|h| t >= h.0 - 8.0 && t < h.0) {
                 continue;
             }
-            let goal = st.orders.iter().rev().find(|o| o.2 == i && t >= o.0 && t < o.1).map_or_else(|| st.ground.nearest(st.usual(team, role, t).clamp_map()), |o| o.3);
+            let goal = orders_of[i].iter().rev().find(|o| t >= o.0 && t < o.1).map_or_else(|| st.ground.nearest(st.usual(team, role, t).clamp_map()), |o| o.2);
             let (aim, way) = &mut ways[i];
             if way.is_empty() || aim.dist(goal) > 150.0 {
                 (*aim, *way) = (goal, st.ground.way(*p, goal));

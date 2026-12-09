@@ -209,8 +209,8 @@ export function relabelMatchup() {
 function fillMatchup(teams) {
   const saved = { us: local.get("argus.us") ?? $("g-us").value, them: local.get("argus.them") ?? $("g-them").value };
   const has = (n) => teams.some((x) => x.team === n);
-  const us = has(saved.us) ? saved.us : teams.find((x) => x.team === "Team Azure")?.team ?? teams[0]?.team ?? "";
-  const them = has(saved.them) && saved.them !== us ? saved.them : teams.find((x) => x.team !== us && x.team === "Red Lynx")?.team ?? teams.find((x) => x.team !== us)?.team ?? "";
+  const us = has(saved.us) ? saved.us : teams.find((x) => x.team === DEMO_TEAMS.us)?.team ?? teams[0]?.team ?? "";
+  const them = has(saved.them) && saved.them !== us ? saved.them : teams.find((x) => x.team !== us && x.team === DEMO_TEAMS.them)?.team ?? teams.find((x) => x.team !== us)?.team ?? "";
   const opts = (sel) => option("", "—", !sel) + teams.map((x) => option(x.team, teamLabel(x), x.team === sel)).join("");
   $("g-us").innerHTML = opts(us);
   $("g-them").innerHTML = opts(them);

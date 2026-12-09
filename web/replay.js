@@ -1,7 +1,7 @@
 // Step 4, "Watch a game": one of the simulated games on the map, next to the same game with the default plan.
 // The engine says what happens and where everybody walks (scenario-core/scene.rs); this module plays it.
 import { A, showError, wasm } from "./core.js";
-import { $, esc, keepFocus, mmss } from "./dom.js";
+import { $, esc, goldText, keepFocus, mmss, option } from "./dom.js";
 import { champTextOf, ROLES } from "./champions.js";
 import { t } from "./i18n.js";
 import { Minimap } from "./map.js";
@@ -64,7 +64,6 @@ function scoreText(r, s) {
   const count = (kinds, us) => r.events.filter((e) => e.t <= s && kinds.includes(e.kind) && e.us === us).length;
   return [["dragon"], ["grubs", "herald"], ["baron"]].map((kinds) => `${t(`rp_s_${kinds[0]}`)} ${count(kinds, true)}:${count(kinds, false)}`).join(" · ");
 }
-const goldText = (g) => `${g >= 0 ? "+" : "−"}${Math.abs(Math.round(g)).toLocaleString()}`;
 
 function eventText(e) {
   const base = t(`rp_e_${e.kind}_${e.us ? "us" : "them"}`, { lane: e.lane ? t(`lane_${e.lane}`) : "" });
@@ -169,7 +168,6 @@ function tableHtml(name) {
 export function renderReplay(next) {
   input = next;
   load();
-  const option = (value, label, on) => `<option value="${esc(value)}"${on ? " selected" : ""}>${esc(label)}</option>`;
   $("rp-plan").innerHTML = input.plans.map((p) => option(p.id, p.name, p.id === picked.plan)).join("");
   $("rp-speed").innerHTML = [["auto", t("rp_auto")], ["10", "×10"], ["30", "×30"], ["60", "×60"]].map(([v, l]) => option(v, l, v === picked.speed)).join("");
   $("rp-compare").checked = picked.compare;

@@ -103,7 +103,7 @@ fn observe(i: usize, g: &Game, m: &MatchTimeline, elo: f64) -> Vec<Obs> {
                 same_half: (p.start_half.is_some() && p.start_half == o.start_half) as u8 as f64,
                 invaded: p.invaded as u8 as f64,
                 gank: p.first_lane.zip(p.first_lane_ms).map(|(l, t)| (l, (t - m.timers().camps) as f64 / 1000.0)),
-                contacts: p.contacts_before_10 as f64,
+                contacts: jungle::contacts_before_10(TeamGame { m, side }) as f64,
                 enemy_jungle: p.enemy_jungle as f64,
                 swap: !lanes::analyze(&[TeamGame { m, side }]).lane_swap_games.is_empty() as u8 as f64,
                 shares: (sp.snapshots >= 20).then_some([sp.one_three_one as f64, sp.one_four as f64, sp.grouped as f64]),

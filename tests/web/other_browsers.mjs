@@ -18,7 +18,8 @@ for (const name of names) {
   const browser = await playwright[name].launch();
   const check = (what, ok, detail) => C.check(`${name} ${browser.version()}: ${what}`, ok, detail);
   try {
-    const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true });
+    // English first, whatever the computer prefers: the page follows the browser's language.
+    const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true, locale: "en-US" });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
@@ -85,7 +86,7 @@ for (const name of names) {
     await ready();
     check("a reload brings the draft and the plans back", (await page.evaluate(() => [window.__argus.S.draft.step, window.__argus.S.draft.first, window.__argus.scenarios.lib.length].join())) === "1,red,3");
     const sample = JSON.parse(readFileSync(path.join(ROOT, "web/samples/manifest.json"), "utf8")).files[0];
-    await page.locator("#data-menu summary").click();
+    await page.locator("#data-menu > summary").click();
     await page.locator("#m-files").setInputFiles(path.join(ROOT, "web/samples", sample));
     await page.waitForFunction(() => /^1 match/.test(document.getElementById("data-label").textContent), null, { timeout: 15000 });
     await page.waitForTimeout(800); // it is written to the database after it is shown
@@ -94,7 +95,7 @@ for (const name of names) {
     check("a loaded match is stored and comes back", /^1 match/.test(await text("#data-label")));
 
     // ---- phone
-    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, locale: "en-US" });
     const small = await phone.newPage();
     small.on("pageerror", (e) => errors.push(`phone: ${e.message}`));
     await small.goto(URL0);

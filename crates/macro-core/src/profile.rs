@@ -3,11 +3,11 @@
 
 use crate::baseline::{Baseline, Place, Trait};
 use crate::heatmap::{CELLS, VisionReport, WINDOW_MS, objective_vision};
-use crate::jungle::{self, JungleReport};
+use crate::jungle::{self, GamePath, JungleReport};
 use crate::lanes::{self, LaneReport};
 use crate::split::{self, SplitReport};
 use crate::{TeamGame, rate, team_games};
-use argus_domain::{EventKind, MatchTimeline, Monster, Role};
+use argus_domain::{EventKind, Half, MatchTimeline, Monster, Role};
 use serde::{Deserialize, Serialize};
 
 /// First lane visit at or before this counts as an early gank.
@@ -107,13 +107,15 @@ const INDEX_PER_SD: f32 = 0.3;
 pub const CONTROL_WARD_SHARE: f32 = 0.33;
 
 /// The figures the league is compared by, of any set of games.
-fn traits(games: &[TeamGame], jungle: &JungleReport, split: &SplitReport) -> [Option<f32>; 8] {
+/// `paths`: the jungle paths of these games, from the analysis of all games of the team (it is per game, so a season needs no second one).
+fn traits(games: &[TeamGame], paths: &[&GamePath], split: &SplitReport) -> [Option<f32>; 8] {
     let n = games.len().max(1) as f32;
-    let known = jungle.topside + jungle.botside;
+    let starts = |h: Half| paths.iter().filter(|p| p.start_half == Some(h)).count();
+    let (topside, known) = (starts(Half::Top), starts(Half::Top) + starts(Half::Bot));
     let vision = objective_vision(games, None, WINDOW_MS, &mut vec![0.0f32; CELLS]);
     Trait::ALL.map(|t| match t {
-        Trait::TopsideStart => (known > 0).then(|| rate(jungle.topside, known)),
-        Trait::EnemyJungle => Some(jungle.per_game.iter().map(|p| p.enemy_jungle).sum::<f32>() / n),
+        Trait::TopsideStart => (known > 0).then(|| rate(topside, known)),
+        Trait::EnemyJungle => Some(paths.iter().map(|p| p.enemy_jungle).sum::<f32>() / n),
         Trait::EarlyKills => Some(early_kills(games)),
         Trait::ObjectiveVision => vision.control_only.then_some(vision.wards_per_window),
         Trait::SideLanes => Some(split.side_lane_occupancy),
@@ -169,27 +171,28 @@ pub fn team_profile(matches: &[MatchTimeline], team: &str) -> Option<TeamProfile
     .clamp(0.0, 1.0);
     // Sparse positions are read differently, so only dense sources (GRID) are placed; the baselines were measured on them.
     // What is normal changes from year to year (wards fell by a third), so every season's games are held against their own.
-    let mut by_season: Vec<(&Baseline, Vec<TeamGame>)> = Vec::new();
-    for &g in &games {
+    let mut by_season: Vec<(&Baseline, Vec<TeamGame>, Vec<&GamePath>)> = Vec::new();
+    for (&g, path) in games.iter().zip(&jungle.per_game) {
         if let Some(b) = Baseline::for_patch(&g.m.info.patch) {
-            match by_season.iter_mut().find(|(x, _)| x.season == b.season) {
-                Some((_, list)) => list.push(g),
-                None => by_season.push((b, vec![g])),
+            match by_season.iter_mut().find(|(x, _, _)| x.season == b.season) {
+                Some((_, list, paths)) => (list.push(g), paths.push(path)).1,
+                None => by_season.push((b, vec![g], vec![path])),
             }
         }
     }
-    by_season.sort_by_key(|(b, _)| b.season);
-    let compared = !jungle.low_resolution && by_season.iter().map(|(_, g)| g.len()).sum::<usize>() == n;
+    by_season.sort_by_key(|(b, _, _)| b.season);
+    let compared = !jungle.low_resolution && by_season.iter().map(|(_, g, _)| g.len()).sum::<usize>() == n;
     let vs_league: Vec<Place> = if compared {
-        let all = traits(&games, &jungle, &split);
+        let all = traits(&games, &jungle.per_game.iter().collect::<Vec<_>>(), &split);
         let parts: Vec<(&Baseline, usize, [Option<f32>; 8])> = match &by_season[..] {
-            [(b, g)] => vec![(*b, g.len(), all)],
-            many => many.iter().map(|(b, g)| (*b, g.len(), traits(g, &jungle::analyze(g), &split::analyze(g)))).collect(),
+            [(b, g, _)] => vec![(*b, g.len(), all)],
+            many => many.iter().map(|(b, g, paths)| (*b, g.len(), traits(g, paths, &split::analyze(g)))).collect(),
         };
         Trait::ALL.iter().enumerate().filter_map(|(i, &t)| Place::among(t, all[i]?, &parts.iter().filter_map(|(b, n, v)| Some((b.norm(t), *n, v[i]?))).collect::<Vec<_>>())).collect()
     } else {
         Vec::new()
     };
+    let league_season = compared.then(|| by_season.iter().map(|(b, _, _)| b.season.to_string()).collect::<Vec<_>>().join("/"));
     let z = |t: Trait| vs_league.iter().find(|p| p.code == t).map(|p| p.z).unwrap_or(0.0);
     let index = |z: f32| (INDEX_PER_SD * z).clamp(0.0, 1.0);
     let early_aggression = if compared { index(0.6 * z(Trait::EnemyJungle) + 0.4 * z(Trait::EarlyKills)) } else { early_aggression };
@@ -268,7 +271,7 @@ pub fn team_profile(matches: &[MatchTimeline], team: &str) -> Option<TeamProfile
         drafts,
         bans,
         bans_against: against,
-        league_season: compared.then(|| by_season.iter().map(|(b, _)| b.season.to_string()).collect::<Vec<_>>().join("/")),
+        league_season,
         vs_league,
     })
 }

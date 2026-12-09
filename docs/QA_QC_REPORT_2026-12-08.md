@@ -226,3 +226,16 @@ Rust 116, Node 93 and browser 410 checks pass; QC 2,000 runs without a failure; 
   reads both workflows first.
 
 Rust 118, Node 93 and browser 417 checks pass; QC 1,000 runs without a failure.
+
+### Bans in the demo, fairer demo results, clean-up and other browsers (same day)
+
+* **Bans:** the sample teams have planted ban habits (Red Lynx bans Azir, Kai'Sa, Sejuani and Vi in 14 of 16 games), and Riot's files are read for theirs: their numeric
+  champion ids are named from Data Dragon 16.24.1 (`crates/argus-domain/data/riot_champion_ids.csv`). FlyQuest's 25 tournament games: Olaf 11, Lee Sin 9, Nocturne 9.
+* **Demo results:** decided by barons, then dragons, then kills instead of kills alone; Team Azure, our side of the demo, is 8-8 instead of 3-13. Play is unchanged.
+* **Clean-up:** a team with games in two seasons no longer analyses its jungle paths a second time per season (the per-game paths are reused; the figures are the
+  same by construction). The contact count that only `argus-qa` uses is computed there. The scene walk keeps each player's own lists: the same scene to the byte,
+  about 10 % faster (most of the time goes to the 2,000 games it chooses from). Gold, dates and `<option>` are formatted in one place.
+* **Firefox 144.0.2 and WebKit 26.0** (`tests/web/other_browsers.mjs`): 22 checks each, all passed, twice; the demo gives the same numbers as in Edge. Two faults
+  were in the test: a locator that also found the import menu, and no fixed language, so WebKit started in this computer's Korean.
+
+Rust 119, Node 93 and browser 418 checks pass; QC 1,000 runs without a failure; all 63 tournament files are read.

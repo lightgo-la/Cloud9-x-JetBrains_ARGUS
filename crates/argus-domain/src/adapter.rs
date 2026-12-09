@@ -394,6 +394,26 @@ struct RiotTeam {
     team_id: u16,
     #[serde(default)]
     win: bool,
+    #[serde(default)]
+    bans: Vec<RiotBan>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RiotBan {
+    /// -1: no ban.
+    champion_id: i32,
+    #[serde(default)]
+    pick_turn: u32,
+}
+
+/// The champion of Riot's numeric id (`data/riot_champion_ids.csv`, from Data Dragon), or None for an id it does not know.
+pub fn riot_champion(id: i32) -> Option<&'static str> {
+    include_str!("../data/riot_champion_ids.csv")
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .skip(1)
+        .find_map(|l| l.split_once(',').filter(|(n, _)| n.parse() == Ok(id)).map(|(_, name)| name))
 }
 
 #[derive(Deserialize)]
@@ -411,6 +431,18 @@ struct RiotMatchInfo {
 }
 
 impl RiotMatchInfo {
+    /// The bans in the order they were made (Riot's files have no picks in draft order). Unknown ids are left out.
+    fn bans(&self) -> Vec<DraftMove> {
+        let mut out: Vec<(u32, DraftMove)> = self
+            .teams
+            .iter()
+            .flat_map(|t| t.bans.iter().map(move |b| (t.team_id, b)))
+            .filter_map(|(team, b)| Some((b.pick_turn, DraftMove { side: if team == 200 { Side::Red } else { Side::Blue }, ban: true, champion: riot_champion(b.champion_id)?.into() })))
+            .collect();
+        out.sort_by_key(|b| b.0);
+        out.into_iter().map(|b| b.1).collect()
+    }
+
     /// Nobody wins a game that was remade.
     fn winner(&self) -> Option<Side> {
         match self.teams.iter().filter(|t| t.win).map(|t| t.team_id).collect::<Vec<_>>()[..] {
@@ -560,7 +592,7 @@ impl TimelineAdapter for RiotMatchV5Adapter {
             tracks,
             events: Vec::new(),
             duration: 0,
-            info: info.as_ref().map_or_else(Default::default, |i| MatchInfo { patch: i.game_version.clone().unwrap_or_default(), date: i.game_creation.map(iso_time).unwrap_or_default(), winner: i.winner(), ..Default::default() }),
+            info: info.as_ref().map_or_else(Default::default, |i| MatchInfo { patch: i.game_version.clone().unwrap_or_default(), date: i.game_creation.map(iso_time).unwrap_or_default(), winner: i.winner(), draft: i.bans(), ..Default::default() }),
         };
         // `gameDuration` is seconds since patch 11.20 and milliseconds before it; whole seconds
         // also truncate the end, so Riot's final frame (stamped at game end) wins. Event times are
@@ -809,6 +841,18 @@ mod tests {
         for (ms, iso) in [(0, "1970-01-01T00:00:00Z"), (951_827_696_000, "2000-02-29T12:34:56Z"), (1_735_689_599_000, "2024-12-31T23:59:59Z"), (1_735_689_600_000, "2025-01-01T00:00:00Z")] {
             assert_eq!(iso_time(ms), iso);
         }
+    }
+
+    #[test]
+    fn riot_bans_are_read_under_their_names() {
+        let bans = r#""teams":[{"teamId":100,"win":true,"bans":[{"championId":62,"pickTurn":2},{"championId":-1,"pickTurn":4}]},{"teamId":200,"win":false,"bans":[{"championId":904,"pickTurn":1},{"championId":99999,"pickTurn":3}]}],"#;
+        for wrapped in [false, true] {
+            let i = parse_any(&tournament_json(wrapped, "").replacen(r#""gameDuration""#, &format!(r#"{bans}"gameDuration""#), 1)).unwrap().info;
+            let got: Vec<(Side, &str)> = i.draft.iter().map(|d| (d.side, d.champion.as_str())).collect();
+            assert_eq!(got, vec![(Side::Red, "Zaahen"), (Side::Blue, "Wukong")], "in turn order, without empty or unknown ones");
+            assert!(i.draft.iter().all(|d| d.ban));
+        }
+        assert_eq!((riot_champion(1), riot_champion(-1)), (Some("Annie"), None));
     }
 
     #[test]
