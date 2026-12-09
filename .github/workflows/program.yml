@@ -40,8 +40,9 @@ jobs:
           node server/build-exe.mjs
       - name: Test
         run: |
-          exe=$(ls -d target/exe/ARGUS.exe target/exe/argus 2>/dev/null | head -1)
-          test -n "$exe" || { echo "::error::no program was built"; exit 1; }
+          # The shell stops at any failing command, also inside a pipe: name the file of this system instead of searching for it.
+          if [ "$RUNNER_OS" = Windows ]; then exe=target/exe/ARGUS.exe; else exe=target/exe/argus; fi
+          test -f "$exe" || { echo "::error::no program was built ($exe)"; exit 1; }
           ARGUS_EXE=$exe node --test tests/server/import.test.mjs
       - name: Pack
         run: |
