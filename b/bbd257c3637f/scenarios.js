@@ -1,10 +1,10 @@
 // Step 3: strategy scenarios, from AI or from the data. They are simulated in simulation.js.
 import { A, matchup } from "./core.js";
-import { champTextOf, withKoreanNames } from "./champions.js";
-import { t, getLang } from "./i18n.js";
+import { champTextOf, koreanNamesIn, withKoreanNames } from "./champions.js";
+import { t, tIn, getLang } from "./i18n.js";
 import { $, esc, keepFocus, local, mmss, sseEvents } from "./dom.js";
 import { currentResults, forgetResults, pct, pp, renderSimulation, runSimulation, simulationReport } from "./simulation.js";
-import { aiOffline, ERROR_KEYS, fmtUsd, providerName } from "./assist.js";
+import { aiOffline, aiReady, ERROR_KEYS, fmtUsd, providerName } from "./assist.js";
 
 const LIB_KEY = "argus.scenarios.v1";
 export const MAX_SIM = 3;
@@ -25,23 +25,33 @@ let switchTab = () => {};
 let lib = [];
 let aiCtl = null;
 const uid = () => `sc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+const MAX_TRANSLATE = 10; // plans per request, as the server takes them
 
 // ------------------------------------------------------------------ library
 
 const strings = (v) => v === undefined || (Array.isArray(v) && v.every((x) => typeof x === "string"));
+const codes = (v) => Array.isArray(v) && v.every((e) => typeof e?.code === "string" && Number.isFinite(e.value));
+const phasesOk = (v) => Array.isArray(v) && v.every((p) => p && typeof p.goal === "string" && Array.isArray(p.actions) && strings(p.actions));
 /** What the cards can draw. A stored list can be damaged or from another version: one bad plan must not stop the app. */
 function sound(s) {
   return s && typeof s.id === "string" && ["ai", "data", "custom"].includes(s.source)
     && s.plan && Object.entries(PLAN_FIELDS).every(([f, values]) => values.includes(s.plan[f]))
     && strings(s.win_conditions) && strings(s.risks) && ["title", "summary", "opponent_response"].every((k) => s[k] === undefined || typeof s[k] === "string")
-    && (s.phases === undefined || (Array.isArray(s.phases) && s.phases.every((p) => p && typeof p.window === "string" && typeof p.goal === "string" && Array.isArray(p.actions) && strings(p.actions))))
-    && (s.source === "data" ? typeof s.template === "string" && Array.isArray(s.evidence) && s.evidence.every((e) => typeof e?.code === "string" && Number.isFinite(e.value)) : strings(s.evidence));
+    && (s.phases === undefined || (phasesOk(s.phases) && s.phases.every((p) => typeof p.window === "string")))
+    && (s.base === undefined || (typeof s.base?.template === "string" && codes(s.base.evidence)))
+    && (s.tuned === undefined || (Array.isArray(s.tuned) && s.tuned.every((c) => PLAN_FIELDS[c?.field]?.includes(c.value))))
+    && (s.copy === undefined || Number.isInteger(s.copy))
+    && (s.source === "data" ? typeof s.template === "string" && codes(s.evidence) : strings(s.evidence));
 }
+/** A stored translation: the same texts as a plan has. */
+const translationOk = (w) => w && typeof w === "object" && ["title", "summary", "opponent_response"].every((k) => typeof w[k] === "string")
+  && ["win_conditions", "risks", "evidence"].every((k) => Array.isArray(w[k]) && strings(w[k])) && phasesOk(w.phases);
 
 function load() {
   try {
     const v = JSON.parse(local.get(LIB_KEY) || "[]");
     const good = Array.isArray(v) ? v.filter(sound) : [];
+    for (const s of good) if (s.tr !== undefined && !(s.tr && typeof s.tr === "object" && Object.values(s.tr).every(translationOk))) delete s.tr; // translated again
     if (good.length < v.length) console.warn(`${v.length - good.length} stored plans skipped: damaged`);
     return good;
   } catch {
@@ -72,9 +82,99 @@ export function scenarios() {
 export const valueLabel = (field, v) => t(`pv_${field}_${v}`);
 const laneLabel = (l) => (l ? t(`lane_${l}`) : "—");
 
-/** Localised title/summary/evidence for data-driven scenarios (stored as template + codes). */
+const HANGUL = /[\uAC00-\uD7A3]/;
+
+/**
+ * The words a plan was written with, in one language: by the AI, or by the coach's ARGUS of an earlier version. The texts of the
+ * templates are not among them: a plan from the data, also when edited (`base`), says them in the language of the page.
+ */
+function ownWords(s) {
+  const made = s.source === "data" || !!s.base;
+  return {
+    title: made ? "" : s.title ?? "",
+    summary: made ? "" : s.summary ?? "",
+    phases: (s.phases ?? []).map((p) => ({ goal: p.goal, actions: p.actions })),
+    win_conditions: s.win_conditions ?? [],
+    risks: s.risks ?? [],
+    opponent_response: s.opponent_response ?? "",
+    evidence: made ? [] : s.evidence ?? [],
+  };
+}
+const allWords = (w) => [w.title, w.summary, w.opponent_response, ...w.evidence, ...w.win_conditions, ...w.risks, ...w.phases.flatMap((p) => [p.goal, ...p.actions])].join(" ");
+
+/**
+ * The language of a plan's own words, whatever the AI was asked for; null if it has none. By the letters most of it is written in:
+ * a Korean player name does not make an English plan Korean. A syllable block counts for two letters.
+ */
+export function writtenIn(s) {
+  const text = allWords(ownWords(s));
+  if (!text.trim()) return null;
+  const syllables = [...text].filter((c) => HANGUL.test(c)).length, latin = text.match(/[A-Za-z]/g)?.length ?? 0;
+  return syllables > 0 && syllables * 2 >= latin ? "ko" : "en";
+}
+
+// ------------------------------------------------------------------ plans of earlier versions
+
+// Before 1.0.2 a data plan that was edited, or changed in step 4, kept its title, summary and evidence as words of the language it
+// was changed in ("… · First gank: Mid"); only `template` was left of what it came from. Such a plan is made an edited data plan
+// again, so that it follows the language without an AI: its figures come from the data plan of the same template for the same
+// opponent, the changes from its title.
+let suggested = null; // the data plans of the current matchup, for one turn of the event loop
+function dataPlans() {
+  if (!suggested) {
+    try {
+      suggested = JSON.parse(A.scenario_suggest()).scenarios;
+    } catch {
+      suggested = [];
+    }
+    queueMicrotask(() => (suggested = null));
+  }
+  return suggested;
+}
+
+function upgrade(s) {
+  if (s.source !== "custom" || s.base || typeof s.template !== "string" || (s.matchup?.them && s.matchup.them !== matchup().them)) return;
+  const like = dataPlans().find((x) => x.template === s.template);
+  if (!like) return;
+  const title = s.title ?? "";
+  const tuned = [];
+  for (const [f, values] of Object.entries(PLAN_FIELDS))
+    for (const v of values)
+      if (s.plan[f] === v && ["en", "ko"].some((l) => title.includes(` · ${tIn(l, `f_${f}`)}: ${tIn(l, `pv_${f}_${v}`)}`))) tuned.push({ field: f, value: v });
+  const copy = Number(/ \((\d+)\)$/.exec(title)?.[1]) || undefined;
+  Object.assign(s, { base: { template: s.template, evidence: like.evidence, confidence: like.confidence }, tuned: tuned.length ? tuned : undefined, copy, title: undefined, summary: undefined, evidence: undefined, template: undefined, confidence: undefined });
+  queueMicrotask(save);
+}
+
+/**
+ * Everything a plan says, in the language of the page: the templates of a data plan, the words of the AI or their translation
+ * (`missing` while there is none), and the changes made in step 4.
+ */
 export function texts(s) {
-  if (s.source !== "data") return { title: s.title, summary: s.summary, evidence: s.evidence ?? [] };
+  upgrade(s);
+  const lang = getLang(), from = writtenIn(s);
+  const tr = from && from !== lang ? s.tr?.[lang] : null;
+  const own = ownWords(s);
+  const w = tr ? { ...tr, phases: own.phases.map((p, i) => tr.phases[i] ?? p) } : own;
+  const made = s.source === "data" ? s : s.base;
+  const gen = made ? templateTexts(made) : null;
+  const tuned = (s.tuned ?? []).map((c) => ` · ${t(`f_${c.field}`)}: ${valueLabel(c.field, c.value)}`).join("");
+  return {
+    title: `${gen?.title ?? w.title}${tuned}${s.copy ? ` (${s.copy})` : ""}`,
+    summary: gen?.summary ?? w.summary,
+    evidence: gen?.evidence ?? w.evidence,
+    phases: (s.phases ?? []).map((p, i) => ({ window: p.window, goal: w.phases[i].goal, actions: w.phases[i].actions })),
+    win_conditions: w.win_conditions,
+    risks: w.risks,
+    opponent_response: w.opponent_response,
+    from,
+    translated: !!tr,
+    missing: !!(from && from !== lang && !tr),
+  };
+}
+
+/** Title, summary and evidence of a template (`s` or the `base` of an edited plan: template + codes), in the language of the page. */
+function templateTexts(s) {
   const e0 = s.evidence?.[0] ?? {};
   const lane = laneLabel(e0.lane);
   const evidence = (s.evidence ?? []).map((e) => {
@@ -285,26 +385,33 @@ function planChips(s, editing) {
     .join("");
 }
 
+/** The language a plan was written in, while it is not translated (… while it is being), or that it was. */
+function langBadge(s, tx) {
+  if (tx.translated) return `<span class="badge lang" title="${esc(t("sc_translated_tip"))}">${tx.from.toUpperCase()} → ${getLang().toUpperCase()}</span>`;
+  if (!tx.missing) return "";
+  return `<span class="badge lang" title="${esc(t("sc_lang_tip"))}">${tx.from.toUpperCase()}${asking.has(`${s.id}:${getLang()}`) ? " …" : ""}</span>`;
+}
+
 function cardHtml(s, i) {
   const tx = texts(s);
   const editing = s._editing;
   const list = (title, items) => (items?.length ? `<div class="sub"><b>${esc(title)}</b><ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "");
-  const phases = s.phases?.length
-    ? `<details class="phases"><summary>${esc(t("sc_phases"))}</summary>${s.phases.map((p) => `<div class="phase"><span class="win">${esc(p.window)}</span><div><b>${esc(p.goal)}</b><ul>${p.actions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div></div>`).join("")}</details>`
+  const phases = tx.phases.length
+    ? `<details class="phases"><summary>${esc(t("sc_phases"))}</summary>${tx.phases.map((p) => `<div class="phase"><span class="win">${esc(p.window)}</span><div><b>${esc(p.goal)}</b><ul>${p.actions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div></div>`).join("")}</details>`
     : "";
   const other = s.matchup?.them && s.matchup.them !== matchup().them ? `<span class="badge other" title="${esc(t("sc_other_matchup_tip"))}">vs ${esc(s.matchup.them)}</span>` : "";
   return `<article class="sc-card${s.selected ? " sel" : ""}" data-id="${s.id}">
     <header>
       <label class="check pick" title="${esc(t("sc_pick_tip"))}"><input type="checkbox" data-act="select" ${s.selected ? "checked" : ""}><span>${esc(t("sc_for_sim"))}</span></label>
-      <span class="badge ${s.source}">${s.source === "ai" ? "✦ AI" : esc(t(s.source === "custom" ? "sc_badge_custom" : "sc_badge_data"))}</span>${s.lang && s.lang !== getLang() ? `<span class="badge lang" title="${esc(t("sc_lang_tip"))}">${s.lang.toUpperCase()}</span>` : ""}${other}
+      <span class="badge ${s.source}">${s.source === "ai" ? "✦ AI" : esc(t(s.source === "custom" ? "sc_badge_custom" : "sc_badge_data"))}</span>${langBadge(s, tx)}${other}
     </header>
     <h3>${i + 1}. ${esc(tx.title)}</h3>
     <p>${esc(tx.summary)}</p>
     <div class="pchips">${planChips(s, editing)}</div>
     ${phases}
-    ${list(t("sc_win_conditions"), s.win_conditions)}
-    ${list(t("sc_risks"), s.risks)}
-    ${s.opponent_response ? `<div class="sub"><b>${esc(t("sc_response"))}</b> ${esc(s.opponent_response)}</div>` : ""}
+    ${list(t("sc_win_conditions"), tx.win_conditions)}
+    ${list(t("sc_risks"), tx.risks)}
+    ${tx.opponent_response ? `<div class="sub"><b>${esc(t("sc_response"))}</b> ${esc(tx.opponent_response)}</div>` : ""}
     ${list(t("sc_evidence"), tx.evidence)}
     <footer class="row">
       <button class="primary" data-act="simulate">${esc(t("sc_simulate_one"))}</button>
@@ -331,6 +438,44 @@ export function renderScenarios() {
   keepFocus($("sc-list"), () => ($("sc-list").innerHTML = lib.map(cardHtml).join("")));
   for (const d of $("sc-list").querySelectorAll("details")) if (open.has(d.closest("[data-id]")?.dataset.id)) d.open = true;
   paintStatus();
+  translateMissing();
+}
+
+// ------------------------------------------------------------------ translation
+
+// Plans written in the other language are translated by the AI once, when they are shown, and kept with the plan. Without an AI
+// they are shown as written, with their language on the card; a translation that failed is not asked again until the next start.
+const asking = new Set();
+const failed = new Set();
+
+async function translateMissing() {
+  if (!aiReady()) return;
+  const lang = getLang();
+  const key = (s) => `${s.id}:${lang}`;
+  const todo = lib.filter((s) => texts(s).missing && !asking.has(key(s)) && !failed.has(key(s))).slice(0, MAX_TRANSLATE);
+  if (!todo.length) return;
+  todo.forEach((s) => asking.add(key(s)));
+  const words = todo.map(ownWords);
+  let got = null;
+  try {
+    const res = await fetch("/api/translate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ lang, scenarios: words, names: lang === "ko" ? koreanNamesIn(JSON.stringify(words)) : {} }),
+    });
+    if (res.headers.get("content-type")?.startsWith("text/event-stream")) for await (const { event, data } of sseEvents(res)) if (event === "done") got = data.scenarios;
+  } catch {
+    // shown as written
+  } finally {
+    todo.forEach((s, i) => {
+      asking.delete(key(s));
+      if (got?.[i] && translationOk(got[i])) s.tr = { ...s.tr, [lang]: got[i] };
+      else failed.add(key(s));
+    });
+    save();
+    renderScenarios();
+    renderSimulation();
+  }
 }
 
 /** Without a server there is no AI: say so on the button instead of after a click. */
@@ -355,7 +500,7 @@ function onCardClick(e) {
     }
     s.selected = !s.selected;
   } else if (act === "edit") s._editing = !s._editing;
-  else if (act === "dup") lib.splice(lib.indexOf(s) + 1, 0, { ...cloneScenario(s), id: uid(), selected: false, source: s.source, title: s.source === "data" ? undefined : `${texts(s).title} (2)` });
+  else if (act === "dup") lib.splice(lib.indexOf(s) + 1, 0, { ...cloneScenario(s), id: uid(), selected: false, copy: (s.copy ?? 1) + 1 });
   else if (act === "del") lib = lib.filter((x) => x !== s);
   else if (act === "simulate") {
     lib.forEach((x) => (x.selected = x === s));
@@ -375,12 +520,17 @@ function onCardChange(e) {
   const s = lib.find((x) => x.id === e.target.closest(".sc-card").dataset.id);
   const f = sel.dataset.field;
   s.plan[f] = f === "lane_swap" ? sel.value === "true" : sel.value;
-  if (s.source === "data") {
-    // An edited data scenario is no longer the template's plan: keep its text, mark it custom.
-    const tx = texts(s);
-    Object.assign(s, { source: "custom", title: tx.title, summary: tx.summary, evidence: tx.evidence });
-  }
+  if (s.source === "data") Object.assign(s, edited(s));
   save();
+}
+
+/**
+ * A data plan that was changed is no longer the template's plan: it is marked as edited, and keeps the template and its figures
+ * (`base`), so that it is still said in the language of the page.
+ */
+export function edited(s) {
+  if (s.source !== "data") return { source: "custom" };
+  return { source: "custom", base: { template: s.template, evidence: s.evidence, confidence: s.confidence }, template: undefined, evidence: undefined, confidence: undefined };
 }
 
 /** What the AI sees on the Scenarios tab. */
@@ -390,7 +540,7 @@ export function scenariosContext() {
     simulator_inputs: inputs(),
     scenarios: lib.map((s, i) => {
       const tx = texts(s);
-      return { n: i + 1, source: s.source, selected_for_simulation: s.selected, title: tx.title, summary: tx.summary, plan: s.plan, evidence: tx.evidence, win_conditions: s.win_conditions, risks: s.risks };
+      return { n: i + 1, source: s.source, made_against: s.matchup?.them ?? null, selected_for_simulation: s.selected, title: tx.title, summary: tx.summary, plan: s.plan, evidence: tx.evidence, win_conditions: tx.win_conditions, risks: tx.risks };
     }),
   };
 }
@@ -398,7 +548,7 @@ export function scenariosContext() {
 /** Plans and results of the current matchup for the team report: formatted, not escaped. */
 export function scenariosReport() {
   const them = matchup().them;
-  const plans = lib.filter((s) => s.matchup?.them === them).map((s) => ({ ...texts(s), plan: Object.keys(PLAN_FIELDS).map((f) => [t(`f_${f}`), valueLabel(f, s.plan[f])]), phases: s.phases, win_conditions: s.win_conditions, risks: s.risks, opponent_response: s.opponent_response }));
+  const plans = lib.filter((s) => s.matchup?.them === them).map((s) => ({ ...texts(s), plan: Object.keys(PLAN_FIELDS).map((f) => [t(`f_${f}`), valueLabel(f, s.plan[f])]) }));
   return { plans, sim: simulationReport() };
 }
 

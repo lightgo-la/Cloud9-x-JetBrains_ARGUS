@@ -3,14 +3,18 @@ import { A, showError } from "./core.js";
 import { $, esc, goldText as goldFmt, keepFocus, local } from "./dom.js";
 import { t } from "./i18n.js";
 import { initReplay, renderReplay } from "./replay.js";
-import { cloneScenario, generateFromData, inputs, MAX_SIM, scenarios, texts, updateLibrary, valueLabel } from "./scenarios.js";
+import { cloneScenario, edited, generateFromData, inputs, MAX_SIM, scenarios, texts, updateLibrary, valueLabel } from "./scenarios.js";
 
 const SERIES_HEX = ["#338ced", "#e76624", "#00a888"]; // validated categorical slots (dark)
 const BASE_HEX = "#8a8a8a";
 const NOTICEABLE = 0.015; // as in scenario-core: smaller differences are noise
 const DEFAULT_SEED = 2026;
 export const pct = (x, d = 0) => `${((x ?? 0) * 100).toFixed(d)}%`;
-export const pp = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%p`;
+/** Points with their sign, signed after rounding: no −0.0. */
+export const pp = (x) => {
+  const r = Math.abs(x * 100).toFixed(1);
+  return `${Number(r) === 0 ? "±" : x > 0 ? "+" : "−"}${r}%p`;
+};
 
 // ------------------------------------------------------------------ results and what they are about
 
@@ -65,7 +69,7 @@ export function runSimulation() {
 
 function series(res = currentResults()) {
   if (!res) return [];
-  const out = res.results.map((r, i) => ({ id: r.id, name: texts(res.plans[i]).title, color: SERIES_HEX[i], r: r.result, delta: r.delta_win, suggestions: r.suggestions, plan: r.plan }));
+  const out = res.results.map((r, i) => ({ id: r.id, name: texts(scenarios().find((s) => s.id === res.plans[i].id) ?? res.plans[i]).title, color: SERIES_HEX[i], r: r.result, delta: r.delta_win, suggestions: r.suggestions, plan: r.plan }));
   out.push({ id: "baseline", name: t("sim_baseline"), color: BASE_HEX, r: res.baseline, delta: 0, baseline: true });
   return out;
 }
@@ -308,9 +312,10 @@ export function initSimulation() {
     if (!src) return;
     const f = b.dataset.field;
     const plan = { ...src.plan, [f]: f === "lane_swap" ? b.dataset.value === "true" : b.dataset.value };
-    const tx = texts(src);
     updateLibrary((lib) => {
-      const tuned = { ...cloneScenario(src), id: `${src.id}-${Date.now().toString(36)}`, created: Date.now(), source: "custom", title: `${tx.title} · ${t(`f_${f}`)}: ${valueLabel(f, plan[f])}`, summary: tx.summary, evidence: tx.evidence, plan };
+      // The change is kept as a change, not as words: the title says it in the language of the page.
+      const changes = [...(src.tuned ?? []).filter((c) => c.field !== f), { field: f, value: plan[f] }];
+      const tuned = { ...cloneScenario(src), ...edited(src), id: `${src.id}-${Date.now().toString(36)}`, created: Date.now(), plan, tuned: changes };
       // Compare the tuned copy with its original.
       lib.forEach((x) => (x.selected = x === src));
       return [{ ...tuned, selected: true }, ...lib];
