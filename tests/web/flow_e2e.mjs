@@ -129,10 +129,16 @@ try {
   await shot("flow-4-simulate-ko.png");
   await tab("scenarios");
   check("Korean scenario templates", await ev(`/[가-힣]/.test(document.querySelector(".sc-card:last-child h3").textContent)`));
-  check("AI cards written in English carry an EN tag in the Korean UI", (await ev(`[...document.querySelectorAll(".sc-card .badge.lang")].map(b => b.textContent).join()`)).includes("EN"));
+  check("AI cards written in English are translated in the Korean UI, and say so", !!(await until(`(() => { const ai = [...document.querySelectorAll(".sc-card")].filter(c => c.querySelector(".badge.ai")); return ai.length > 0 && ai.every(c => c.querySelector(".badge.lang")?.textContent === "EN → KO" && c.querySelector("h3").textContent.includes("번역: ")) })()`)), await ev(`[...document.querySelectorAll(".sc-card h3")].map(h => h.textContent).join(" | ")`));
+  check("... their phases and lists too", await ev(`(() => { const c = [...document.querySelectorAll(".sc-card")].find(c => c.querySelector(".badge.ai")); return [...c.querySelectorAll(".phase li, .sub li")].every(li => li.textContent.startsWith("번역: ")) })()`));
+  check("... once: the translation is kept with the plan", await ev(`window.__argus.scenarios.lib.filter(s => s.source === "ai").every(s => s.tr?.ko?.title.startsWith("번역: "))`));
+  check("step 4 names every plan in Korean, the changed ones too", await ev(`[...document.querySelectorAll("#sim-pick .sim-opt span")].every(s => /[가-힣]/.test(s.textContent)) && [...document.querySelectorAll("#sim-pick .sim-opt span")].some(s => s.textContent.includes(" · "))`), await ev(`document.getElementById("sim-pick").textContent`));
   check("scenario status line follows the language switch", /[가-힣]/.test(await ev(`document.getElementById("sc-status").textContent`)), await ev(`document.getElementById("sc-status").textContent`));
   await shot("flow-3-scenarios-ko.png");
+  await ev(`(document.getElementById("sim-tuning").querySelector("[data-apply]") ?? document.createElement("i")).click(); true`); // a change made in Korean …
   await ev(`document.getElementById("lang").click(); true`);
+  const hangul = `[...document.querySelectorAll("#sim-pick .sim-opt span, .sc-card h3, .sc-card p, .sc-card li, .sim-card")].map(e => e.textContent).filter(x => /[가-힣]/.test(x))`;
+  check("back in English: no Korean left on the plans, also of a change made in Korean", (await ev(`${hangul}.length`)) === 0, (await ev(hangul)).join(" | "));
 
   // ---- Settings dialog with an environment key
   await ev(`document.getElementById("settings-open").click(); true`);

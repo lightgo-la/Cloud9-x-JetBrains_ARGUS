@@ -78,7 +78,7 @@ export function scenarioRequest({ context, lang, count, intent }) {
   const system = [
     { type: "text", text: SCENARIO_SYSTEM, cache_control: { type: "ephemeral" } },
     { type: "text", text: `<argus_context tab="scenarios">\n${JSON.stringify(context)}\n</argus_context>`, cache_control: { type: "ephemeral" } },
-    { type: "text", text: `Write all text in ${LANG[lang] ?? "English"}.` },
+    { type: "text", text: `Write all text in ${LANG[lang] ?? "English"}, also when the coaches' intent is written in another language.` },
   ];
   const ask = `Generate ${count} distinct scenarios.${intent ? `\n\nCoaches' intent: ${intent}` : ""}`;
   return { system, messages: [{ role: "user", content: ask }] };
@@ -108,4 +108,69 @@ export function validateScenarios(obj) {
     });
   }
   return { scenarios: out };
+}
+
+// ------------------------------------------------------------------ translation
+
+// The words of plans written in the other language (by the AI, or kept from an earlier version), for a language switch. Only text:
+// the plans themselves and the phase windows stay as they are.
+const TEXTS = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "summary", "phases", "win_conditions", "risks", "opponent_response", "evidence"],
+  properties: {
+    title: { type: "string" },
+    summary: { type: "string" },
+    phases: { type: "array", items: { type: "object", additionalProperties: false, required: ["goal", "actions"], properties: { goal: { type: "string" }, actions: strings } } },
+    win_conditions: strings,
+    risks: strings,
+    opponent_response: { type: "string" },
+    evidence: strings,
+  },
+};
+export const TRANSLATION_SCHEMA = { type: "object", additionalProperties: false, required: ["scenarios"], properties: { scenarios: { type: "array", items: TEXTS } } };
+const TEXT_KEYS = TEXTS.required;
+export const MAX_TRANSLATE = 10;
+
+const TRANSLATION_SYSTEM = `You translate game plans for a professional League of Legends team. They were written in the coaching tool ARGUS, and the coaches now read it in another language.
+
+Translate every string of <plans> into the language named below. Keep the meaning, every number, time, percentage and sample size, and the terms coaches use in that language (gank, invade, 1-3-1, herald, baron, ward). When you write Korean, call champions by the names in \`champion_names_ko\`; in English, use the English champion names.
+
+Return the same structure: as many plans, phases, actions and list entries as were sent, in the same order. An empty string stays empty, an empty list stays empty. Translate only; add nothing.`;
+
+/** Lists of strings, empty strings allowed. */
+const textsOk = (t) => t && typeof t === "object" && ["title", "summary", "opponent_response"].every((k) => typeof t[k] === "string")
+  && ["win_conditions", "risks", "evidence"].every((k) => Array.isArray(t[k]) && t[k].every((x) => typeof x === "string"))
+  && Array.isArray(t.phases) && t.phases.every((p) => p && typeof p.goal === "string" && Array.isArray(p.actions) && p.actions.every((a) => typeof a === "string"));
+
+/** The request body of /api/translate: `{ lang, scenarios, names }` or `{ error }`. */
+export function checkTranslation(body, langs) {
+  if (!body || typeof body !== "object") return { error: "body must be a JSON object" };
+  const { lang, scenarios, names = {} } = body;
+  if (!langs.has(lang)) return { error: "lang must be 'en' or 'ko'" };
+  if (!Array.isArray(scenarios) || !scenarios.length || scenarios.length > MAX_TRANSLATE) return { error: `scenarios must be a list of 1-${MAX_TRANSLATE}` };
+  if (!scenarios.every(textsOk)) return { error: "every scenario needs title, summary, phases, win_conditions, risks, opponent_response and evidence" };
+  if (!names || typeof names !== "object" || Array.isArray(names) || !Object.values(names).every((v) => typeof v === "string")) return { error: "names must map names to names" };
+  return { lang, scenarios: scenarios.map((t) => Object.fromEntries(TEXT_KEYS.map((k) => [k, k === "phases" ? t.phases.map((p) => ({ goal: p.goal, actions: p.actions })) : t[k]]))), names };
+}
+
+export function translationRequest({ lang, scenarios, names }) {
+  const system = [
+    { type: "text", text: TRANSLATION_SYSTEM, cache_control: { type: "ephemeral" } },
+    { type: "text", text: `Translate into ${LANG[lang] ?? "English"}.` },
+  ];
+  const plans = JSON.stringify(lang === "ko" ? { plans: scenarios, champion_names_ko: names } : { plans: scenarios });
+  return { system, messages: [{ role: "user", content: `<plans>\n${plans}\n</plans>` }] };
+}
+
+/** The translation fits what was sent: the same number of everything. `{ scenarios }` or `{ error }`. */
+export function validateTranslation(obj, sent) {
+  const got = obj?.scenarios;
+  if (!Array.isArray(got) || got.length !== sent.length) return { error: "not as many plans as were sent" };
+  for (const [i, t] of got.entries()) {
+    const s = sent[i];
+    if (!textsOk(t)) return { error: `plan ${i}: missing text` };
+    if (["win_conditions", "risks", "evidence", "phases"].some((k) => t[k].length !== s[k].length) || t.phases.some((p, j) => p.actions.length !== s.phases[j].actions.length)) return { error: `plan ${i}: not the same structure` };
+  }
+  return { scenarios: got.map((t) => Object.fromEntries(TEXT_KEYS.map((k) => [k, t[k]]))) };
 }

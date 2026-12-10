@@ -146,6 +146,14 @@ export function startMock(port = 0) {
       const screen = body.messages.flatMap((m) => (m.role === "user" && Array.isArray(m.content) ? m.content : [])).findLast((b) => b.text.startsWith("<argus_context "));
       const ctx = [...(body.system ?? []).slice(1), ...(screen ? [screen] : []), { text }].map((b) => b.text).join(" ");
       if (body.output_config?.format?.schema.properties.ok) return write('{"ok":true}', 200, 40); // the Settings deep test
+      if (body.output_config?.format?.type === "json_schema" && !body.output_config.format.schema.properties.scenarios.items.properties.plan) {
+        // A translation: the same texts, marked with the language asked for.
+        const into = /Translate into (\w+)/.exec(ctx)?.[1];
+        const mark = (x) => (x ? `${into === "Korean" ? "번역" : "Translated"}: ${x}` : x);
+        const plans = JSON.parse(/<plans>\n([^]*)\n<\/plans>/.exec(text)[1]).plans;
+        const out = plans.map((p) => ({ title: mark(p.title), summary: mark(p.summary), phases: p.phases.map((ph) => ({ goal: mark(ph.goal), actions: ph.actions.map(mark) })), win_conditions: p.win_conditions.map(mark), risks: p.risks.map(mark), opponent_response: mark(p.opponent_response), evidence: p.evidence.map(mark) }));
+        return write(JSON.stringify({ scenarios: text.includes("[[badjson]]") ? out.slice(1) : out }), 200, 300);
+      }
       if (body.output_config?.format?.type === "json_schema") {
         // Structured output: a schema-shaped scenario list (or broken JSON on request).
         const n = Number(/Generate (\d) distinct/.exec(text)?.[1] ?? 3);

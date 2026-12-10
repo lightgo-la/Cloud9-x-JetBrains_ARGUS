@@ -278,7 +278,7 @@ test("scenarios: structured output request shape and validated result", async ()
   assert.equal(plan.additionalProperties, false);
   assert.deepEqual(plan.properties.late_formation.enum, ["one_three_one", "one_four", "grouped"]);
   assert.equal(b.fallbacks, "default");
-  assert.equal(b.system[2].text, "Write all text in Korean.");
+  assert.equal(b.system[2].text, "Write all text in Korean, also when the coaches' intent is written in another language.");
   assert.deepEqual(b.system[1].cache_control, { type: "ephemeral" });
   assert.match(b.messages[0].content, /Generate 2 distinct scenarios[\s\S]*봇 중심으로/);
 });
@@ -291,6 +291,34 @@ test("scenarios: broken JSON, truncation and bad input are reported", async () =
   assert.equal((await sseAt("/api/scenarios", scen({ count: 9 }))).status, 400);
   assert.equal((await sseAt("/api/scenarios", scen({ intent: "x".repeat(1001) }))).status, 400);
   assert.equal((await sseAt("/api/scenarios", scen(), { "content-type": "application/json", origin: "https://evil.example" })).status, 403);
+});
+
+const plan = (title) => ({ title, summary: "Punish their first gank.", phases: [{ goal: "Start", actions: ["ward river", "track Lee Sin"] }], win_conditions: ["early lead"], risks: [], opponent_response: "", evidence: ["10 of 16 games"] });
+
+test("translate: plans written in the other language, the same structure back", async () => {
+  const before = mock.requests.length;
+  const r = await sseAt("/api/translate", { lang: "ko", scenarios: [plan("Punish the gank"), plan("Split")], names: { "Lee Sin": "리 신" } });
+  const done = r.events.at(-1);
+  assert.equal(done.event, "done");
+  assert.equal(done.data.scenarios.length, 2);
+  assert.equal(done.data.scenarios[0].title, "번역: Punish the gank");
+  assert.deepEqual(done.data.scenarios[1].phases[0].actions, ["번역: ward river", "번역: track Lee Sin"]);
+  assert.deepEqual([done.data.scenarios[0].risks, done.data.scenarios[0].opponent_response], [[], ""]);
+  const b = mock.requests[before].body;
+  assert.equal(b.output_config.effort, "low");
+  assert.equal(b.output_config.format.type, "json_schema");
+  assert.equal(b.system.at(-1).text, "Translate into Korean.");
+  assert.match(b.messages[0].content, /"champion_names_ko":\{"Lee Sin":"리 신"\}/);
+});
+
+test("translate: a reply of another structure and bad input are refused", async () => {
+  const bad = await sseAt("/api/translate", { lang: "en", scenarios: [plan("[[badjson]] a"), plan("b")] });
+  assert.deepEqual([bad.events.at(-1).event, bad.events.at(-1).data.kind], ["error", "invalid_output"]);
+  assert.equal((await sseAt("/api/translate", { lang: "fr", scenarios: [plan("a")] })).status, 400);
+  assert.equal((await sseAt("/api/translate", { lang: "en", scenarios: [] })).status, 400);
+  assert.equal((await sseAt("/api/translate", { lang: "en", scenarios: Array(11).fill(plan("a")) })).status, 400);
+  assert.equal((await sseAt("/api/translate", { lang: "en", scenarios: [{ title: "a" }] })).status, 400);
+  assert.equal((await sseAt("/api/translate", { lang: "en", scenarios: [plan("a")] }, { "content-type": "application/json", origin: "https://evil.example" })).status, 403);
 });
 
 test("assist accepts the new scenario and simulation tabs", async () => {

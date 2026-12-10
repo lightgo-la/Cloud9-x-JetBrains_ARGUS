@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import Anthropic, { AnthropicError, CredentialsError } from "@anthropic-ai/sdk";
 import { packed, page } from "./assets.mjs";
 import { SYSTEM, userTurn, withContextBreakpoint } from "./assist-prompt.mjs";
-import { SCENARIO_SCHEMA, scenarioRequest, validateScenarios } from "./scenario-prompt.mjs";
+import { checkTranslation, SCENARIO_SCHEMA, scenarioRequest, TRANSLATION_SCHEMA, translationRequest, validateScenarios, validateTranslation } from "./scenario-prompt.mjs";
 import { brokenEnvKey, claudeProfile, envKey, forget, load, save } from "./config.mjs";
 import * as importer from "./import.mjs";
 import { billed, costUsd, ScenarioStream, UsageMeter } from "./pricing.mjs";
@@ -400,6 +400,28 @@ async function scenarios(req, res) {
   });
 }
 
+/** Plans written in the other language, translated after a language switch: a short answer with no streaming of its own. */
+async function translate(req, res) {
+  const body = await readJson(req, res);
+  if (body === undefined) return;
+  if (JSON.stringify(body).length > MAX_CONTEXT) return sendJson(res, 400, { error: "too much text" });
+  const v = checkTranslation(body, LANGS);
+  if (v.error) return sendJson(res, 400, { error: v.error });
+  await answer(res, "translate", async (send) => {
+    const { final, usage } = await generation(res, { effort: "low", ...translationRequest(v), schema: TRANSLATION_SCHEMA });
+    if (final.stop_reason === "refusal") return send("refusal", { category: final.stop_details?.category ?? null, model: final.model, usage });
+    if (final.stop_reason === "max_tokens") return send("error", { kind: "truncated", message: "the answer hit the output limit before the JSON was complete" });
+    let out;
+    try {
+      out = validateTranslation(JSON.parse(final.content.filter((b) => b.type === "text").map((b) => b.text).join("")), v.scenarios);
+    } catch {
+      out = { error: "the model output was not valid JSON" };
+    }
+    if (out.error) send("error", { kind: "invalid_output", message: out.error });
+    else send("done", { scenarios: out.scenarios, model: final.model, usage });
+  });
+}
+
 // ------------------------------------------------------------------ settings endpoints
 
 const hostOf = (url) => (url ? URL.parse(url)?.host ?? url : null);
@@ -634,6 +656,10 @@ export const server = http.createServer(async (req, res) => {
     if (url.pathname === "/api/scenarios") {
       if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" });
       return await scenarios(req, res);
+    }
+    if (url.pathname === "/api/translate") {
+      if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" });
+      return await translate(req, res);
     }
     if (url.pathname === "/api/import") return await importGames(req, res);
     if (url.pathname === "/api/library" || url.pathname.startsWith("/api/library/")) return await library(req, res, url.pathname.slice("/api/library".length));
