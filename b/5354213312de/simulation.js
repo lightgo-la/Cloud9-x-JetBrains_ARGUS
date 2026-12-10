@@ -1,6 +1,6 @@
 // Step 4: the plans of step 3 in the Monte-Carlo model, side by side.
 import { A, showError } from "./core.js";
-import { $, esc, keepFocus, local } from "./dom.js";
+import { $, esc, goldText as goldFmt, keepFocus, local } from "./dom.js";
 import { t } from "./i18n.js";
 import { initReplay, renderReplay } from "./replay.js";
 import { cloneScenario, generateFromData, inputs, MAX_SIM, scenarios, texts, updateLibrary, valueLabel } from "./scenarios.js";
@@ -11,7 +11,6 @@ const NOTICEABLE = 0.015; // as in scenario-core: smaller differences are noise
 const DEFAULT_SEED = 2026;
 export const pct = (x, d = 0) => `${((x ?? 0) * 100).toFixed(d)}%`;
 export const pp = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%p`;
-const goldFmt = (g) => `${g >= 0 ? "+" : "−"}${Math.abs(Math.round(g)).toLocaleString()}`;
 
 // ------------------------------------------------------------------ results and what they are about
 

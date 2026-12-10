@@ -3,6 +3,15 @@ import { escapeHtml } from "./md.js";
 
 export const $ = (id) => document.getElementById(id);
 export const esc = escapeHtml;
+/** Gold with its sign: +1,200 or −350. */
+export const goldText = (g) => `${g >= 0 ? "+" : "−"}${Math.abs(Math.round(g)).toLocaleString()}`;
+
+/** YYYY-MM-DD of a moment, on the reader's calendar. */
+export const localDay = (at = new Date()) => `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}`;
+
+/** `<option>` with an escaped value and label. */
+export const option = (value, label, selected) => `<option value="${escapeHtml(value)}"${selected ? " selected" : ""}>${escapeHtml(label)}</option>`;
+
 /** Seconds as m:ss; 179.6 is 3:00, not 2:60. */
 export const mmss = (s) => {
   const n = Math.round(s);

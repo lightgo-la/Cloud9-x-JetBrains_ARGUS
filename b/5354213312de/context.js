@@ -3,6 +3,7 @@ import { $, A, adjText, attrNames, champs, CLUSTER_HEX, heatView, matchup, mmss,
 import { aggressionText, gameRows, invadeText, leagueRows, mainPaths, renderMacro, startText, visionText } from "./scout.js";
 import { bansReport, champName, champText, playedReport, withKoreanNames } from "./champions.js";
 import { warnText } from "./draft.js";
+import { localDay } from "./dom.js";
 import { t } from "./i18n.js";
 import { campText, Minimap, RAMP_BLUE } from "./map.js";
 import { DEMO_PICKS } from "./examples.js";
@@ -166,7 +167,7 @@ function reportDraft() {
 export function buildReport() {
   const { us, them } = matchup();
   const now = new Date();
-  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const date = localDay(now);
   const title = t("rep_head", { us: us || "—", them: them || "—" });
   const n = S.teams?.find((x) => x.team === them)?.games ?? 0;
   let scouting = null;

@@ -5,7 +5,7 @@ import { renderMarkdown } from "./md.js";
 import { t, getLang } from "./i18n.js";
 import { EXAMPLES } from "./examples.js";
 
-const QUICK = {
+export const QUICK = {
   macro: ["game_plan", "early_counter", "objectives", "late_game", "draft_bridge"],
   draft: ["explain_top", "phase_plan", "win_cons", "threats", "fearless"],
   scenarios: ["critique", "best_fit", "practice"],
