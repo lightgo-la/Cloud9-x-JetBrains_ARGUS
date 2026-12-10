@@ -419,7 +419,13 @@ pub fn read_series(input: impl BufRead) -> Result<Vec<Game>, String> {
                 continue;
             }
             // A full state lists every game of the series; only the running one is news.
-            let Some(g) = e.series_state.as_ref().and_then(|s| s.games.as_ref()).and_then(|g| g.iter().max_by_key(|g| g.sequence_number)) else { continue };
+            let Some(g) = e.series_state.as_ref().and_then(|s| s.games.as_ref()).and_then(|g| g.iter().max_by_key(|g| g.sequence_number)) else {
+                // A respawn without a state still ends the death, in the running game: the player's positions count again.
+                if let (true, Some((_, acc))) = (e.kind == "game-respawned-player", games.last_mut()) {
+                    apply(acc, &e, &items);
+                }
+                continue;
+            };
             let i = match games.iter().position(|x| x.0 == g.id) {
                 Some(i) => i,
                 None => {

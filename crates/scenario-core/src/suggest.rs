@@ -39,6 +39,15 @@ pub struct Suggested {
 
 const LANES: [GankLane; 3] = [GankLane::Top, GankLane::Mid, GankLane::Bot];
 
+/// Their lane that survives a gank worst, if the draft says so: of at least two known lanes, the one clearly below the others. An
+/// unknown composition is neutral everywhere, and the first of equal lanes is no weakest lane.
+fn weakest_lane(them: &Comp) -> Option<GankLane> {
+    let known: Vec<GankLane> = LANES.into_iter().filter(|&l| them.lane_known(l)).collect();
+    let low = known.iter().copied().min_by(|a, b| them.lane_survival(*a).total_cmp(&them.lane_survival(*b)))?;
+    let clear = known.len() >= 2 && known.iter().all(|&l| l == low || them.lane_survival(l) - them.lane_survival(low) >= 0.1);
+    clear.then_some(low)
+}
+
 fn ev(code: &'static str, value: f32) -> Evidence {
     Evidence { code, value, lane: None, change: None }
 }
@@ -82,8 +91,9 @@ fn place(more: &'static str, less: &'static str, p: Place) -> Evidence {
 fn against_professionals(t: &Traits, opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32) -> Vec<Suggested> {
     let (late, late_ev) = formation_for(us, them);
     let edge = us.early() - them.early();
-    let weakest = LANES.into_iter().min_by(|a, b| them.lane_survival(*a).total_cmp(&them.lane_survival(*b))).unwrap_or(GankLane::Mid);
-    let weak_ev = ev_lane("weakest_lane", them.lane_survival(weakest), weakest);
+    let weak = weakest_lane(them);
+    let weakest = weak.unwrap_or(Plan::default().first_gank);
+    let weak_ev: Vec<Evidence> = weak.map(|l| ev_lane("weakest_lane", them.lane_survival(l), l)).into_iter().collect();
     let their_top = opp.topside_rate >= 0.5;
     // Clears end on the other half of the map: starting opposite keeps the junglers apart, starting like them leads to the same lane.
     let (away, along) = if their_top { (JungleStart::Botside, JungleStart::Topside) } else { (JungleStart::Topside, JungleStart::Botside) };
@@ -102,9 +112,9 @@ fn against_professionals(t: &Traits, opp: &Opponent, us: &Comp, them: &Comp, min
 
     let mut plans: Vec<(f32, Suggested)> = vec![
         (aggression, Suggested { template: "match_aggression", plan: Plan { jungle_start: along, jungle_focus: JungleFocus::CounterGank, vision: Level3::High, tempo: if edge > 0.2 { Tempo::Balanced } else { Tempo::Scaling }, ..base }, evidence: vec![jungle.clone(), kills.clone(), ev("early_edge", edge)], confidence: None }),
-        (1.0 - aggression, Suggested { template: "press_passive", plan: Plan { jungle_start: away, first_gank: weakest, gank_timing: Timing::Early, jungle_focus: JungleFocus::Gank, objective_focus: ObjectiveFocus::TopSide, tempo: if edge > -0.2 { Tempo::Early } else { Tempo::Balanced }, ..base }, evidence: vec![jungle, kills, weak_ev.clone()], confidence: None }),
+        (1.0 - aggression, Suggested { template: "press_passive", plan: Plan { jungle_start: away, first_gank: weakest, gank_timing: Timing::Early, jungle_focus: JungleFocus::Gank, objective_focus: ObjectiveFocus::TopSide, tempo: if edge > -0.2 { Tempo::Early } else { Tempo::Balanced }, ..base }, evidence: [vec![jungle, kills], weak_ev.clone()].concat(), confidence: None }),
         (more_vision, Suggested { template: "avoid_vision", plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::TopSide, jungle_focus: JungleFocus::Farm, ..base }, evidence: vec![vision.clone(), late_ev.clone()], confidence: None }),
-        (1.0 - more_vision, Suggested { template: "own_the_river", plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::Dragon, first_gank: weakest, ..base }, evidence: vec![vision, weak_ev.clone()], confidence: None }),
+        (1.0 - more_vision, Suggested { template: "own_the_river", plan: Plan { vision: Level3::High, objective_focus: ObjectiveFocus::Dragon, first_gank: weakest, ..base }, evidence: [vec![vision], weak_ev.clone()].concat(), confidence: None }),
         (splits, Suggested { template: "break_split", plan: Plan { late_formation: LateFormation::Grouped, objective_focus: ObjectiveFocus::Dragon, jungle_focus: JungleFocus::Farm, ..base }, evidence: vec![side.clone(), place("more:grouped", "less:grouped", t.grouped), ev("teamfight_edge", us.fight() - them.fight())], confidence: None }),
         (1.0 - splits, Suggested { template: "stretch_group", plan: Plan { first_gank: GankLane::Top, jungle_focus: JungleFocus::Gank, late_formation: splitting, objective_focus: ObjectiveFocus::TopSide, vision: Level3::High, ..base }, evidence: vec![place("more:grouped", "less:grouped", t.grouped), side, ev("our_splitter", us.splitter())], confidence: None }),
         (start, Suggested { template: "path_away", plan: Plan { jungle_start: away, first_gank: if their_top { GankLane::Top } else { GankLane::Bot }, jungle_focus: JungleFocus::Gank, ..base }, evidence: vec![place("more:topside_start", "less:topside_start", t.topside_start), ev("their_topside_rate", opp.topside_rate)], confidence: None }),
@@ -115,7 +125,7 @@ fn against_professionals(t: &Traits, opp: &Opponent, us: &Comp, them: &Comp, min
     let mut out: Vec<Suggested> = plans.into_iter().map(|(c, p)| Suggested { confidence: Some(c), ..p }).collect();
     // The rest comes from the two compositions.
     let mut rest = vec![Suggested { template: "standard_control", plan: base, evidence: vec![late_ev.clone()], confidence: None }, Suggested { template: "vision_control", plan: Plan { vision: Level3::High, jungle_focus: JungleFocus::Farm, tempo: if edge < -0.2 { Tempo::Scaling } else { Tempo::Balanced }, ..base }, evidence: vec![ev("early_edge", edge), late_ev], confidence: None }];
-    let early = Suggested { template: "early_tempo", plan: Plan { jungle_start: away, first_gank: weakest, gank_timing: Timing::Early, jungle_focus: JungleFocus::Gank, objective_focus: ObjectiveFocus::Dragon, tempo: Tempo::Early, ..base }, evidence: vec![ev("early_edge", edge), weak_ev], confidence: None };
+    let early = Suggested { template: "early_tempo", plan: Plan { jungle_start: away, first_gank: weakest, gank_timing: Timing::Early, jungle_focus: JungleFocus::Gank, objective_focus: ObjectiveFocus::Dragon, tempo: Tempo::Early, ..base }, evidence: [vec![ev("early_edge", edge)], weak_ev].concat(), confidence: None };
     rest.insert(if edge > 0.2 { 0 } else { rest.len() }, early);
     if edge < -0.2 {
         rest.swap(0, 1);
@@ -137,12 +147,15 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
     let mut out = Vec::new();
     let (late, late_ev) = formation_for(us, them);
     let early_edge = us.early() - them.early();
-    let weakest = LANES.into_iter().min_by(|a, b| them.lane_survival(*a).total_cmp(&them.lane_survival(*b))).unwrap_or(GankLane::Mid);
+    let weak = weakest_lane(them);
+    let weakest = weak.unwrap_or(Plan::default().first_gank);
     let base = Plan { level1: if opp.invade_rate >= 0.35 { Level1::Defend } else { Level1::Standard }, first_gank: weakest, late_formation: late, ..Plan::default() };
 
     // 1) Punish their first gank: clear towards that side, counter-gank, and gank there ourselves if they do not come.
     let (main_i, &main_share) = opp.gank_share.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap();
-    if opp.enough_games && opp.ganks_reliable && main_share >= 0.5 {
+    // A lane they gank as often as another is no habit to answer.
+    let alone = opp.gank_share.iter().enumerate().all(|(i, &x)| i == main_i || x < main_share);
+    if opp.enough_games && opp.ganks_reliable && main_share >= 0.5 && alone {
         let lane = LANES[main_i];
         let start = match lane {
             GankLane::Top => JungleStart::Botside,
@@ -204,11 +217,7 @@ pub fn suggest_from(opp: &Opponent, us: &Comp, them: &Comp, min_confidence: f32)
             tempo: Tempo::Early,
             ..base
         },
-        evidence: vec![
-            ev("early_edge", early_edge),
-            ev_lane("weakest_lane", them.lane_survival(weakest), weakest),
-            ev("their_topside_rate", opp.topside_rate),
-        ],
+        evidence: [vec![ev("early_edge", early_edge)], weak.map(|l| ev_lane("weakest_lane", them.lane_survival(l), l)).into_iter().collect(), vec![ev("their_topside_rate", opp.topside_rate)]].concat(),
         confidence: None,
     });
 
@@ -280,6 +289,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn no_weakest_lane_without_their_picks() {
+        let opp = Opponent { gank_share: [0.3, 0.3, 0.3], ..Opponent::default() };
+        for s in suggest(&opp, &Comp::neutral(), &Comp::neutral()) {
+            assert!(s.evidence.iter().all(|e| e.code != "weakest_lane"), "{}", s.template);
+            assert_eq!(s.plan.first_gank, Plan::default().first_gank, "{}", s.template);
+        }
+        // Their bot carry is fragile, the others are known and sturdy: bot is the weakest lane.
+        let mut them = Comp { roles: [[3.5; 7]; 5], known: [true; 5] };
+        them.roles[3] = [1.0; 7];
+        let early = suggest(&opp, &Comp::neutral(), &them).into_iter().find(|s| s.template == "early_tempo").unwrap();
+        assert_eq!(early.plan.first_gank, GankLane::Bot);
+        assert!(early.evidence.iter().any(|e| e.code == "weakest_lane" && e.lane == Some(GankLane::Bot)));
+    }
+
+    #[test]
     fn three_distinct_plans_with_evidence() {
         let opp = Opponent { gank_share: [0.69, 0.13, 0.13], invade_rate: 0.5, dragon_wards_per_window: 7.0, topside_rate: 0.2, ..Opponent::default() };
         let s = suggest(&opp, &Comp::neutral(), &Comp::neutral());
@@ -345,6 +369,8 @@ mod tests {
     fn unclear_ganks_fall_back_to_standard_control() {
         let opp = Opponent { gank_share: [0.3, 0.3, 0.3], ..Opponent::default() };
         assert_eq!(suggest(&opp, &Comp::neutral(), &Comp::neutral())[0].template, "standard_control");
+        let even = Opponent { gank_share: [0.5, 0.5, 0.0], ..Opponent::default() };
+        assert_eq!(suggest(&even, &Comp::neutral(), &Comp::neutral())[0].template, "standard_control", "top as often as mid");
         let lowres = Opponent { gank_share: [0.9, 0.0, 0.0], ganks_reliable: false, ..Opponent::default() };
         assert_eq!(suggest(&lowres, &Comp::neutral(), &Comp::neutral())[0].template, "standard_control", "60 s data cannot see ganks");
     }

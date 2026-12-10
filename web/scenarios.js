@@ -102,10 +102,15 @@ function ownWords(s) {
 }
 const allWords = (w) => [w.title, w.summary, w.opponent_response, ...w.evidence, ...w.win_conditions, ...w.risks, ...w.phases.flatMap((p) => [p.goal, ...p.actions])].join(" ");
 
-/** The language of a plan's own words, whatever the AI was asked for; null if it has none. */
+/**
+ * The language of a plan's own words, whatever the AI was asked for; null if it has none. By the letters most of it is written in:
+ * a Korean player name does not make an English plan Korean. A syllable block counts for two letters.
+ */
 export function writtenIn(s) {
   const text = allWords(ownWords(s));
-  return !text.trim() ? null : HANGUL.test(text) ? "ko" : "en";
+  if (!text.trim()) return null;
+  const syllables = [...text].filter((c) => HANGUL.test(c)).length, latin = text.match(/[A-Za-z]/g)?.length ?? 0;
+  return syllables > 0 && syllables * 2 >= latin ? "ko" : "en";
 }
 
 /**
@@ -501,7 +506,7 @@ export function scenariosContext() {
     simulator_inputs: inputs(),
     scenarios: lib.map((s, i) => {
       const tx = texts(s);
-      return { n: i + 1, source: s.source, selected_for_simulation: s.selected, title: tx.title, summary: tx.summary, plan: s.plan, evidence: tx.evidence, win_conditions: tx.win_conditions, risks: tx.risks };
+      return { n: i + 1, source: s.source, made_against: s.matchup?.them ?? null, selected_for_simulation: s.selected, title: tx.title, summary: tx.summary, plan: s.plan, evidence: tx.evidence, win_conditions: tx.win_conditions, risks: tx.risks };
     }),
   };
 }

@@ -34,6 +34,9 @@ pub const PHASES: [&str; 5] = ["level1", "ganks", "lane_swap", "objectives", "la
 
 /// A typical first gank, seconds: about two minutes after the camps spawn (season 2026).
 pub const DEFAULT_GANK_S: f32 = 175.0;
+/// The latest first gank of the opponent, in seconds: before the first gold mark (5:00).
+const LATEST_GANK_S: f32 = 295.0;
+const GANK_JITTER_S: f32 = 20.0;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Comp {
@@ -64,6 +67,15 @@ impl Comp {
         self.roles[TOP][SIDE].max(self.roles[MID][SIDE])
     }
     /// How hard a lane is to gank: the laner's early power and durability.
+    /// Whether the picks of a lane are known (bot: carry or support): only then can it be called weaker than another.
+    pub fn lane_known(&self, lane: GankLane) -> bool {
+        match lane {
+            GankLane::Top => self.known[TOP],
+            GankLane::Mid => self.known[MID],
+            GankLane::Bot => self.known[BOT] || self.known[SUP],
+            GankLane::None => false,
+        }
+    }
     pub fn lane_survival(&self, lane: GankLane) -> f32 {
         let s = |r: usize| (self.roles[r][EARLY] + self.roles[r][TANK]) / 2.0;
         match lane {
@@ -318,12 +330,14 @@ fn sample_opponent(o: &Opponent, u: &[f32; SLOTS]) -> OppPlan {
             _ => LateFormation::Grouped,
         }
     };
-    let mean = if o.mean_first_gank_s > 0.0 { o.mean_first_gank_s.clamp(DEFAULT_GANK_S - 60.0, DEFAULT_GANK_S + 210.0) } else { DEFAULT_GANK_S };
+    // The model books the first ganks before the 5:00 mark and the first dragon: a later average (scouting sees first ganks up to
+    // 8:00) is drawn at the latest time that keeps that order, jitter included.
+    let mean = if o.mean_first_gank_s > 0.0 { o.mean_first_gank_s.clamp(DEFAULT_GANK_S - 60.0, LATEST_GANK_S - GANK_JITTER_S) } else { DEFAULT_GANK_S };
     OppPlan {
         start: if u[S_START] < o.topside_rate { JungleStart::Topside } else { JungleStart::Botside },
         invade: u[S_INVADE] < o.invade_rate,
         gank,
-        gank_s: mean + (u[S_GANK_T] - 0.5) * 40.0,
+        gank_s: mean + (u[S_GANK_T] - 0.5) * 2.0 * GANK_JITTER_S,
         lane_swap: u[S_SWAP] < o.lane_swap_rate,
         formation,
         focus: if o.dragon_wards_per_window >= 6.0 { ObjectiveFocus::Dragon } else { ObjectiveFocus::Balanced },
@@ -799,6 +813,15 @@ mod tests {
         assert_eq!(a.gold.len(), 7);
         let lanes: f32 = a.opponent_gank_lanes.iter().sum();
         assert!((lanes - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_late_ganking_opponent_ganks_before_the_first_gold_mark() {
+        let o = Opponent { mean_first_gank_s: 470.0, ..Opponent::default() };
+        for game in 0..500 {
+            let g = sample_opponent(&o, &slots(3, game)).gank_s;
+            assert!(g < MARKS[0] * 60.0, "{g}: after the first gold mark (the first dragon is later still)");
+        }
     }
 
     #[test]

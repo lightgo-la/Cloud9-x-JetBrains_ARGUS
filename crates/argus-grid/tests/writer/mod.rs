@@ -74,7 +74,13 @@ pub fn write_game(f: &mut Feed, g: &SimGame, n: u32, winner: usize) {
     f.push("game-respawned-ATierNPC", json!({"id": gid}), json!({"id": "cloudDrake"}), Some(state(293, false)), false);
     // Rewind to the start: the dragon above is reported again in its place.
     f.push("game-set-gameClock", json!({"id": gid}), json!({"id": "clock"}), Some(state(0, false)), false);
+    let mut dead: Vec<(u32, usize)> = Vec::new(); // (respawn second, player)
     for t in (1..m.duration / 1000).step_by(2) {
+        // As GRID reports it: the respawn of a killed player, with the state.
+        for &(_, i) in dead.iter().filter(|d| d.0 <= t) {
+            f.push("game-respawned-player", json!({"id": gid}), json!({"id": pid(i)}), Some(state(t, false)), false);
+        }
+        dead.retain(|d| d.0 > t);
         while let Some(e) = events.next_if(|e| e.t / 1000 <= t) {
             let s = e.t / 1000;
             match &e.kind {
@@ -87,6 +93,7 @@ pub fn write_game(f: &mut Feed, g: &SimGame, n: u32, winner: usize) {
                     let mut v = player(*victim as usize, s);
                     v["state"]["game"]["position"] = json!({"x": e.pos.unwrap().x, "y": e.pos.unwrap().y});
                     f.push("player-killed-player", a, v, Some(state(t, false)), false);
+                    dead.push((t + 16, *victim as usize));
                 }
                 EventKind::MonsterKilled { monster } => {
                     let id = match monster.as_str() {
@@ -113,6 +120,7 @@ pub fn write_game(f: &mut Feed, g: &SimGame, n: u32, winner: usize) {
                 f.push("player-completed-increaseLevel", a, json!({"type": "increaseLevel", "id": "increaseLevel"}), Some(state(t, false)), false);
             }
         }
+        // Respawns without a state, too: they must not stop the reader.
         for i in (0..10).filter(|&i| t > 2 && t % 60 == 1 && i == (t / 60) as usize % 10) {
             f.push("game-respawned-player", json!({"id": gid}), json!({"id": pid(i)}), None, false);
         }

@@ -40,3 +40,9 @@ test("an unterminated code fence (mid-stream) still renders safely", () => {
   assert.equal(md(""), "");
   assert.equal(md(null), "");
 });
+
+test("every line ends, also with the Unicode line and paragraph separators", () => {
+  assert.equal(md("- Azir\u2028(mid)"), "<ul><li>Azir</li></ul><p>(mid)</p>");
+  assert.equal(md("# Plan\u2029x"), "<h3>Plan</h3><p>x</p>");
+  assert.equal(md("1. a\n2."), "<ol><li>a</li></ol><p>2.</p>");
+});

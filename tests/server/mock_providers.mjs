@@ -35,7 +35,8 @@ export function startProviders() {
       requests.push(rec);
       const fail = (status, code, message, headers = {}) => {
         res.writeHead(status, { "content-type": "application/json", ...headers });
-        res.end(JSON.stringify({ error: { code, message } }));
+        // As the two APIs send them: OpenAI names the error in `code`, Google gives the HTTP number there and the name in `status`.
+        res.end(JSON.stringify({ error: openai ? { code, message } : { code: status, message, status: code } }));
       };
       if (key.startsWith("bad-key")) return openai ? fail(401, "invalid_api_key", "Incorrect API key provided") : fail(400, "invalid_request", "API key not valid. Please pass a valid API key.");
       const model = /^\/v1(?:beta)?\/models\/([\w.-]+)$/.exec(req.url)?.[1];
@@ -44,7 +45,7 @@ export function startProviders() {
         return res.end(JSON.stringify(openai ? { id: model, object: "model" } : { name: `models/${model}`, displayName: `Mock ${model}` }));
       }
       const b = rec.body;
-      const allowed = openai ? ["model", "store", "stream", "max_output_tokens", "instructions", "input", "reasoning", "text"] : ["model", "store", "stream", "system_instruction", "input", "generation_config", "response_format"];
+      const allowed = openai ? ["model", "store", "include", "stream", "max_output_tokens", "instructions", "input", "reasoning", "text"] : ["model", "store", "stream", "system_instruction", "input", "generation_config", "response_format"];
       const unknown = Object.keys(b).filter((k) => !allowed.includes(k));
       if (req.url !== (openai ? "/v1/responses" : "/v1beta/interactions")) return fail(404, "not_found", req.url);
       if (unknown.length) return fail(400, "parameter_unknown", unknown.join());
@@ -91,7 +92,8 @@ export function startProviders() {
         res.end(openai ? undefined : "event: done\r\ndata: [DONE]\r\n\r\n");
       };
       if (openai) {
-        const reasoning = { id: "rs_1", type: "reasoning", status: null, summary: [{ type: "summary_text", text: "Looking at wards." }], encrypted_content: seal };
+        // Without `include`, a response that is not stored has no sealed reasoning (and its id cannot be looked up later).
+        const reasoning = { id: "rs_1", type: "reasoning", status: null, summary: [{ type: "summary_text", text: "Looking at wards." }], encrypted_content: b.include?.includes("reasoning.encrypted_content") ? seal : null };
         ev("response.created", { response: { id: "resp_1", status: "in_progress" } });
         ev("response.output_item.added", { output_index: 0, item: { id: "rs_1", type: "reasoning", summary: [] } });
         if (b.reasoning.summary) for (const t of ["Looking at wards.", "Checking samples."]) ev("response.reasoning_summary_part.added", {}), ev("response.reasoning_summary_text.delta", { delta: t });

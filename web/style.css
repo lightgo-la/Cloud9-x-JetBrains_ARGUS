@@ -558,3 +558,7 @@ button.link { background: none; border: 0; padding: 0; }
 .imp form input { flex: 1; min-width: 0; }
 .imp progress { width: 100%; }
 .imp .bad { color: var(--red); }
+
+/* Names come from the loaded files and can be one long word: they wrap instead of widening the page. */
+#m-to-draft, #d-blue h3, #d-red h3, [id^="d-comp-"] h3, [id^="d-played-"] summary, .kv dd, .sim-card h3, .sim-opt span, #sim-inputs, #rp-who, #rp-about { overflow-wrap: anywhere; }
+#m-to-draft { white-space: normal; max-width: 100%; }

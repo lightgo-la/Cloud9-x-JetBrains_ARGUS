@@ -149,7 +149,8 @@ impl Ground {
     }
     /// Nothing stands between the two points.
     pub fn sees(&self, a: Coord, b: Coord) -> bool {
-        let steps = (a.dist(b) / (CELL * 0.5)).ceil().max(1.0);
+        // At most the diagonal of the map: a damaged point far outside it must not make the walk endless.
+        let steps = (a.dist(b) / (CELL * 0.5)).ceil().clamp(1.0, 4.0 * N as f32);
         (0..=steps as usize).all(|i| self.free(a.lerp(b, i as f32 / steps)))
     }
 
@@ -251,6 +252,14 @@ pub fn around_walls(track: &[Coord], fine: usize) -> Vec<Coord> {
 mod tests {
     use super::*;
     use crate::geo::{BARON_PIT, CENTER, DRAGON_PIT, camp_sites};
+
+    #[test]
+    fn a_point_far_off_the_map_is_answered_at_once() {
+        let g = Ground::get();
+        let t = std::time::Instant::now();
+        std::hint::black_box(g.sees(CENTER, Coord::new(1e30, 3000.0)));
+        assert!(t.elapsed().as_millis() < 200);
+    }
 
     #[test]
     fn everything_that_matters_can_be_reached() {

@@ -20,7 +20,8 @@ const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.te
 const cells = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
 
 export function renderMarkdown(src) {
-  const lines = String(src ?? "").replace(/\r\n?/g, "\n").split("\n");
+  // U+2028 and U+2029 end a line for the eye but not for `.` in a pattern: they are line breaks here, too.
+  const lines = String(src ?? "").replace(/\r\n?|[\u2028\u2029]/g, "\n").split("\n");
   const out = [];
   let i = 0;
   while (i < lines.length) {
@@ -74,6 +75,8 @@ export function renderMarkdown(src) {
     while (i < lines.length && lines[i].trim() && !/^\s*```|^#{1,6}\s|^\s*[-*+]\s|^\s*\d+[.)]\s/.test(lines[i]) && !(isTableRow(lines[i]) && isTableSep(lines[i + 1] ?? ""))) {
       para.push(inline(lines[i++]));
     }
+    // A line that looks like the start of a block but is none of them is text: every pass takes at least one line.
+    if (!para.length) para.push(inline(lines[i++]));
     out.push(`<p>${para.join("<br>")}</p>`);
   }
   return out.join("");

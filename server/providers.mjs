@@ -53,7 +53,8 @@ const BLOCKED = new Set(["safety", "recitation", "language", "prohibited_content
 const NO_CREDIT = new Set(["insufficient_quota", "payment_required", "quota_exceeded", "billing_hard_limit_reached", "billing_not_active"]);
 
 export function providerError(status, error = {}) {
-  const code = String(error?.code ?? error?.status ?? error?.type ?? "").toLowerCase();
+  // Google sends the HTTP number as `code` and the name as `status` ({"code": 429, "status": "RESOURCE_EXHAUSTED"}): the name says more.
+  const code = String((typeof error?.code === "number" ? error?.status : error?.code) ?? error?.status ?? error?.type ?? "").toLowerCase();
   const message = String(error?.message ?? `HTTP ${status ?? "?"}`).slice(0, 600);
   const is = (...c) => c.includes(code);
   let kind = "api";
@@ -140,7 +141,9 @@ export function forClaude(messages) {
 export function openaiInput(messages) {
   return messages.flatMap((m) => {
     if (m.role === "user") return [{ role: "user", content: parts(m.content).map((text) => ({ type: "input_text", text })) }];
-    return replayed(m.content, "openai")?.items ?? [{ role: "assistant", content: textOf(m.content) || CUT_OFF }];
+    // Reasoning goes back only sealed: with `store: false` OpenAI keeps nothing it could look up by id.
+    const items = replayed(m.content, "openai")?.items?.filter((it) => it.type !== "reasoning" || it.encrypted_content);
+    return items?.length ? items : [{ role: "assistant", content: textOf(m.content) || CUT_OFF }];
   });
 }
 
@@ -158,6 +161,7 @@ function openaiBody({ model, effort, system, messages, schema }) {
   return {
     model,
     store: false,
+    include: ["reasoning.encrypted_content"], // nothing is stored: the reasoning comes back sealed, to be sent with the next question
     stream: true,
     max_output_tokens: MAX_OUTPUT,
     instructions: parts(system).join("\n\n"),

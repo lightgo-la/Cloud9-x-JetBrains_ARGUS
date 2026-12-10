@@ -56,6 +56,11 @@ fn a_series_is_read_like_the_games_it_was_made_from() {
             assert!(d < 900.0, "{t}: {d}");
         }
         assert!(g.gold_diff.len() as u32 >= g.duration / 60 && (g.gold_diff[20] > 0.0) == (g.winner == Some(Side::Blue)));
+        // A player who died is followed again after the respawn (it comes without a state here), to the end of the game.
+        for (pid, track) in got.tracks.iter().enumerate() {
+            let last = track.last().map_or(0, |s| s.t);
+            assert!(got.duration - last <= 120_000, "player {pid}: last position at {last} of {}", got.duration);
+        }
     }
 }
 

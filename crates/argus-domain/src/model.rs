@@ -221,8 +221,15 @@ impl MatchTimeline {
             }
         }
         self.tracks.resize(10, Vec::new());
+        // A place off the map is a damaged value: it is kept at the edge, and one that is no number is dropped. Every walk along
+        // a path (lines of sight, distances) then stays as short as the map.
+        let on_map = |c: Coord| (c.x.is_finite() && c.y.is_finite()).then(|| c.clamp_map());
         for t in &mut self.tracks {
+            t.retain_mut(|s| on_map(s.pos).map(|c| s.pos = c).is_some());
             t.sort_by_key(|s| s.t);
+        }
+        for e in &mut self.events {
+            e.pos = e.pos.and_then(on_map);
         }
         self.events.sort_by_key(|e| e.t);
         if self.duration == 0 {
@@ -312,10 +319,11 @@ mod tests {
                     })
                 })
                 .collect(),
-            tracks: vec![vec![
-                PositionSample { t: 2000, pos: Coord::new(100.0, 100.0) },
-                PositionSample { t: 0, pos: Coord::new(0.0, 0.0) },
-            ]],
+            tracks: vec![
+                vec![PositionSample { t: 2000, pos: Coord::new(100.0, 100.0) }, PositionSample { t: 0, pos: Coord::new(0.0, 0.0) }],
+                // Damaged places: far off the map, and none at all.
+                vec![PositionSample { t: 0, pos: Coord::new(1e30, -5.0) }, PositionSample { t: 1000, pos: Coord::new(f32::NAN, 10.0) }],
+            ],
             events: vec![],
             duration: 0, info: MatchInfo::default() };
         m.finalize().unwrap();
@@ -324,6 +332,7 @@ mod tests {
         assert_eq!(m.position_at(0, 9000), Some(Coord::new(100.0, 100.0)));
         assert_eq!(m.position_at(3, 0), None);
         assert_eq!(m.side_of("b"), Some(Side::Red));
+        assert_eq!(m.tracks[1].iter().map(|s| (s.t, s.pos)).collect::<Vec<_>>(), [(0, Coord::new(crate::geo::MAP_SIZE, 0.0))], "kept at the edge, or dropped");
     }
 
     #[test]

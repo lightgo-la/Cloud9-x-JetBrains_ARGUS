@@ -38,7 +38,7 @@ fn main() {
 
 fn generate(args: &[String]) -> Result<(), String> {
     let dir = PathBuf::from(args.first().ok_or("gen: missing output directory")?);
-    let per_pair: usize = arg_value(args, "--games-per-pair").map(|v| v.parse().map_err(|_| "bad --games-per-pair")).transpose()?.unwrap_or(8);
+    let per_pair: usize = arg_value(args, "--games-per-pair").map(|v| v.parse().ok().filter(|&n| n > 0).ok_or("bad --games-per-pair: a number from 1")).transpose()?.unwrap_or(8);
     let seed: u64 = arg_value(args, "--seed").map(|v| v.parse().map_err(|_| "bad --seed")).transpose()?.unwrap_or(2026);
     std::fs::create_dir_all(dir.join("riot")).map_err(|e| e.to_string())?;
     let mut games = sample_league(per_pair, seed);

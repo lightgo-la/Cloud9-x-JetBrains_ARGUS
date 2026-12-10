@@ -66,7 +66,7 @@ try {
   check("late samples do not mix with a loaded file", (await count()) === 1 && !(await ev(`window.__argus.S.synthetic`)));
   await call(() => window.__argus.scenarios.generateFromData());
   const few = await call(() => ({ status: document.getElementById("sc-status").textContent, plans: window.__argus.scenarios.lib.map((s) => s.template).join() }));
-  check("one game gives general plans and says so", /general plans: 1 game/.test(few.status) && few.plans === "standard_control,early_tempo,vision_control", JSON.stringify(few));
+  check("one game gives general plans and says so (not the default plan itself: the draft has no picks to aim at)", /general plans: 1 game/.test(few.status) && few.plans === "early_tempo,vision_control", JSON.stringify(few));
   await browser.send("Page.removeScriptToEvaluateOnNewDocument", late);
   await browser.send("Page.navigate", { url: "about:blank" });
   await browser.send("Storage.clearDataForOrigin", { origin: URL_.slice(0, -1), storageTypes: "local_storage,indexeddb" });

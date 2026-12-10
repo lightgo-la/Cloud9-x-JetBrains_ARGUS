@@ -10,7 +10,11 @@ const BASE_HEX = "#8a8a8a";
 const NOTICEABLE = 0.015; // as in scenario-core: smaller differences are noise
 const DEFAULT_SEED = 2026;
 export const pct = (x, d = 0) => `${((x ?? 0) * 100).toFixed(d)}%`;
-export const pp = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%p`;
+/** Points with their sign, signed after rounding: no −0.0. */
+export const pp = (x) => {
+  const r = Math.abs(x * 100).toFixed(1);
+  return `${Number(r) === 0 ? "±" : x > 0 ? "+" : "−"}${r}%p`;
+};
 
 // ------------------------------------------------------------------ results and what they are about
 
