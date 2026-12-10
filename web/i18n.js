@@ -562,7 +562,7 @@ const STR = {
 };
 
 /** The page speaks Korean to a browser that prefers it, until the visitor chooses. */
-const browserLang = () => (typeof navigator !== "undefined" && [...(navigator.languages ?? []), navigator.language].some((l) => /^ko(-|$)/i.test(l ?? "")) ? "ko" : "en");
+const browserLang = () => (typeof navigator !== "undefined" && /^ko(-|$)/i.test(navigator.languages?.[0] ?? navigator.language ?? "") ? "ko" : "en"); // the first choice only: browsers append languages they have seen
 let lang = local.get("argus.lang") || browserLang();
 
 export function getLang() { return lang; }

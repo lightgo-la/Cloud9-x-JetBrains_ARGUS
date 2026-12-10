@@ -194,16 +194,13 @@ pub fn recommend(db: &ChampionDb, blue: &TeamContext, red: &TeamContext, st: &Dr
     if cfg.depth <= SAFE_DEPTH {
         return search(db, blue, red, st, cfg, u64::MAX)?;
     }
-    // Deeper step by step with one budget for all of them, keeping the last complete result. (Trying the full depth first and starting
-    // again after it failed took up to twice the budget.)
+    // Deeper step by step, keeping the last complete result. Every depth may use the whole budget: shared, the shallower depths would
+    // take away what the deepest needs (in 5 of 120 heavy cases one level less than before). A depth costs several times the one before,
+    // so all of them together stay within about twice the budget, as when the full depth was tried first.
     let mut best = search(db, blue, red, st, SearchConfig { depth: SAFE_DEPTH, ..cfg }, u64::MAX)??;
-    let mut left = MAX_NODES.saturating_sub(best.nodes);
     for depth in SAFE_DEPTH + 1..=cfg.depth {
-        match search(db, blue, red, st, SearchConfig { depth, ..cfg }, left)? {
-            Some(r) => {
-                left = left.saturating_sub(r.nodes);
-                best = r;
-            }
+        match search(db, blue, red, st, SearchConfig { depth, ..cfg }, MAX_NODES)? {
+            Some(r) => best = r,
             None => break,
         }
     }
@@ -235,6 +232,22 @@ fn search(db: &ChampionDb, blue: &TeamContext, red: &TeamContext, st: &DraftStat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Deepening must not cost depth: whatever fits into the budget on its own is reached. With one budget shared by all depths, this
+    /// state (wide settings, after six picks) got depth 5 instead of 6.
+    #[test]
+    fn deepening_reaches_every_depth_that_fits_on_its_own() {
+        let db = ChampionDb::builtin();
+        let ctx = TeamContext::default();
+        let mut st = DraftState::new([ChampSet::EMPTY; 2]);
+        for _ in 0..6 {
+            let c = Searcher::new(&db, &ctx, &ctx).candidates(&st, 1)[0].0;
+            st.apply_unchecked(c);
+        }
+        let cfg = SearchConfig { depth: 6, beam: 16, root_width: 30 };
+        let alone = (SAFE_DEPTH..=cfg.depth).rev().find(|&d| matches!(search(&db, &ctx, &ctx, &st, SearchConfig { depth: d, ..cfg }, MAX_NODES), Some(Some(_)))).unwrap();
+        assert_eq!(recommend(&db, &ctx, &ctx, &st, cfg).unwrap().depth, alone);
+    }
     use crate::champions::{EARLY, TANK};
     use crate::champset::ChampSet;
     use crate::eval::{OpponentTendency, weights_vs};

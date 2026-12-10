@@ -99,8 +99,10 @@ jobs:
       # "Re-run" of an older push must not put its version back on the site.
       - name: Only the newest commit of main
         id: tip
+        shell: bash # with pipefail: a failed look-up must fail the job, not publish nothing in silence
         run: |
           tip=$(git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | cut -f1)
+          [ -n "$tip" ] || { echo "::error::main could not be read"; exit 1; }
           if [ "$tip" = "$GITHUB_SHA" ]; then echo "newest=yes" >> "$GITHUB_OUTPUT"; else echo "::notice::main is at ${tip:0:7} now, not ${GITHUB_SHA::7}: nothing is published"; fi
       - uses: actions/checkout@v4
         if: steps.tip.outputs.newest == 'yes'

@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { cleanPath, dataIn, findData, recover, repositoryOf } from "../../server/import.mjs";
+import { begin, cleanPath, dataIn, findData, recover, repositoryOf } from "../../server/import.mjs";
 import { cleanEnv, ROOT, SERVER } from "../web/cdp.mjs";
 
 const PORT = 18767;
@@ -66,6 +66,11 @@ test("a library swap that was cut short is put right, and a complete one is left
   await recover(lib);
   assert.ok(existsSync(old), "with a library in place the old copy is not used");
   rmSync(lib, { recursive: true }), rmSync(old, { recursive: true });
+  // The next import puts it back first, also when it then fails: otherwise it would delete the last copy before its own swap.
+  mkdirSync(old), writeFileSync(path.join(old, "index.json"), "{}");
+  await assert.rejects(begin(path.join(TMP, "nowhere"), lib), /no /);
+  assert.ok(existsSync(path.join(lib, "index.json")) && !existsSync(old), "put back by the import");
+  rmSync(lib, { recursive: true });
 });
 
 test("pasted paths are understood", () => {

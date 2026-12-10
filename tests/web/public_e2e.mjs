@@ -207,6 +207,10 @@ try {
   await click("#lang");
   await open(url);
   check("... until the visitor chooses English", (await ev(`document.documentElement.lang`)) === "en");
+  await send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36", acceptLanguage: "en-US,ko;q=0.5" });
+  await ev(`(localStorage.removeItem("argus.lang"), true)`);
+  await open(url);
+  check("Korean as a second language does not count", (await ev(`document.documentElement.lang`)) === "en");
   check("no console errors", browser.consoleErrors.length === 0, browser.consoleErrors.join(" | "));
 } catch (e) {
   check("test ran to the end", false, e.stack);

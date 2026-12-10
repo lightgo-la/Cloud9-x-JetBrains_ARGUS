@@ -103,8 +103,11 @@ export const available = async () => (built ||= !!(await own("server/pkg/argus_i
  * app would show no library, and the next import would delete the last copy.
  */
 export async function recover(library) {
+  if (now.state !== "running") await putBack(library);
+}
+async function putBack(library) {
   const old = `${library}.argus-old`;
-  if (now.state !== "running" && !existsSync(library) && existsSync(old)) await move(old, library);
+  if (!existsSync(library) && existsSync(old)) await move(old, library);
 }
 
 /** Starts an import of the data in `dir` to `library`. Throws at once if that cannot work; after that `status()` tells how it goes. */
@@ -114,7 +117,7 @@ export async function begin(dir, library) {
   stop = new AbortController();
   const { signal } = stop;
   try {
-    await recover(library).catch(() => {});
+    await putBack(library).catch(() => {}); // `recover` would see this import running and do nothing
     const data = await dataIn(path.resolve(dir));
     if (!data) throw new ImportError("not_found", `${dir}: no ${LISTS[0]} in it`);
     const repo = repositoryOf(library);

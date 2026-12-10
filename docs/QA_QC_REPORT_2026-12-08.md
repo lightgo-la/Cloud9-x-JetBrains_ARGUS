@@ -239,3 +239,23 @@ Rust 118, Node 93 and browser 417 checks pass; QC 1,000 runs without a failure.
   were in the test: a locator that also found the import menu, and no fixed language, so WebKit started in this computer's Korean.
 
 Rust 119, Node 93 and browser 418 checks pass; QC 1,000 runs without a failure; all 63 tournament files are read.
+
+## Before the submission (2026-12-10)
+
+Everything was run again: QC 10,000 and QA 1,000 runs, the 63 tournament files, all 1,697 GRID games (`argus-qa grid`, `scene`), every suite, Firefox and
+WebKit. The judges' path was walked with the published Windows program: an empty library, the data folder typed in, 1,697 games read in 8.7 s, two teams,
+all four steps in English and Korean, the report and a reload, without an error. The live AI test ran every feature twice against Claude Opus 5.5 ($1.03).
+
+Five faults were found and fixed, each with a test that fails without the fix:
+
+* **Import:** the next import did not put back a library left as `.argus-old` by an interrupted swap, because the import counted itself as running before
+  it looked; it would then have deleted the last copy. (Found by review.)
+* **Draft search:** with one budget for all depths, wide settings reached one level less than before in 5 of 120 cases. Every depth now has the whole budget
+  again; all 120 reach the deepest depth that fits, the slowest in 0.76 s.
+* **Language:** Korean anywhere in the browser's list started the page in Korean; only the first choice counts now.
+* **Deploy:** a failed look-up of the newest commit would have skipped the deployment with a green run; it fails now.
+* **Library:** "Load these teams" without a library threw an error (the button is hidden then; a script could still press it).
+
+A suspected fault was not one: a plan and the default plan with the same win rate (50.2 %) differ in gold, objectives and ganks.
+
+Rust 120, Node 93 and browser 419 checks pass; Firefox 144 and WebKit 26 22 each; QC 2,000 runs without a failure.
