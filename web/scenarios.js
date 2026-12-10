@@ -1,7 +1,7 @@
 // Step 3: strategy scenarios, from AI or from the data. They are simulated in simulation.js.
 import { A, matchup } from "./core.js";
 import { champTextOf, koreanNamesIn, withKoreanNames } from "./champions.js";
-import { t, getLang } from "./i18n.js";
+import { t, tIn, getLang } from "./i18n.js";
 import { $, esc, keepFocus, local, mmss, sseEvents } from "./dom.js";
 import { currentResults, forgetResults, pct, pp, renderSimulation, runSimulation, simulationReport } from "./simulation.js";
 import { aiOffline, aiReady, ERROR_KEYS, fmtUsd, providerName } from "./assist.js";
@@ -113,11 +113,45 @@ export function writtenIn(s) {
   return syllables > 0 && syllables * 2 >= latin ? "ko" : "en";
 }
 
+// ------------------------------------------------------------------ plans of earlier versions
+
+// Before 1.0.2 a data plan that was edited, or changed in step 4, kept its title, summary and evidence as words of the language it
+// was changed in ("… · First gank: Mid"); only `template` was left of what it came from. Such a plan is made an edited data plan
+// again, so that it follows the language without an AI: its figures come from the data plan of the same template for the same
+// opponent, the changes from its title.
+let suggested = null; // the data plans of the current matchup, for one turn of the event loop
+function dataPlans() {
+  if (!suggested) {
+    try {
+      suggested = JSON.parse(A.scenario_suggest()).scenarios;
+    } catch {
+      suggested = [];
+    }
+    queueMicrotask(() => (suggested = null));
+  }
+  return suggested;
+}
+
+function upgrade(s) {
+  if (s.source !== "custom" || s.base || typeof s.template !== "string" || (s.matchup?.them && s.matchup.them !== matchup().them)) return;
+  const like = dataPlans().find((x) => x.template === s.template);
+  if (!like) return;
+  const title = s.title ?? "";
+  const tuned = [];
+  for (const [f, values] of Object.entries(PLAN_FIELDS))
+    for (const v of values)
+      if (s.plan[f] === v && ["en", "ko"].some((l) => title.includes(` · ${tIn(l, `f_${f}`)}: ${tIn(l, `pv_${f}_${v}`)}`))) tuned.push({ field: f, value: v });
+  const copy = Number(/ \((\d+)\)$/.exec(title)?.[1]) || undefined;
+  Object.assign(s, { base: { template: s.template, evidence: like.evidence, confidence: like.confidence }, tuned: tuned.length ? tuned : undefined, copy, title: undefined, summary: undefined, evidence: undefined, template: undefined, confidence: undefined });
+  queueMicrotask(save);
+}
+
 /**
  * Everything a plan says, in the language of the page: the templates of a data plan, the words of the AI or their translation
  * (`missing` while there is none), and the changes made in step 4.
  */
 export function texts(s) {
+  upgrade(s);
   const lang = getLang(), from = writtenIn(s);
   const tr = from && from !== lang ? s.tr?.[lang] : null;
   const own = ownWords(s);

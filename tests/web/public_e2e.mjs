@@ -211,6 +211,22 @@ try {
   await ev(`(localStorage.removeItem("argus.lang"), true)`);
   await open(url);
   check("Korean as a second language does not count", (await ev(`document.documentElement.lang`)) === "en");
+  // A plan stored by 1.0.1: a data plan changed in step 4 on the Korean page kept Korean words. It follows the language again,
+  // without an AI. From a clean start: with loaded files the demo would ask first.
+  await ev(`(localStorage.clear(), localStorage.setItem("argus.lang", "en"), true)`);
+  await open(url);
+  await ev(`(document.getElementById("intro-demo").click(), true)`);
+  await until(`window.__argus.scenarios.simOut`, 60000);
+  await browser.call(() => {
+    const L = window.__argus.scenarios.lib, s = L.find((x) => x.template === "punish_gank");
+    const old = { ...structuredClone(s), id: "sc-old-1", source: "custom", title: "상대 첫 갱 응징 · 첫 갱: 미드", summary: "상대가 먼저 갱킹하는 라인 쪽으로 정글을 돌고 카운터 갱킹합니다.", evidence: ["상대 첫 갱 탑 63%"], plan: { ...s.plan, first_gank: "mid" }, selected: false };
+    delete old.demo;
+    localStorage.setItem("argus.scenarios.v1", JSON.stringify([...L, old]));
+  });
+  await open(url);
+  await ev(`(window.__argus.switchTab("simulate"), true)`);
+  const legacy = await browser.call(() => ({ title: [...document.querySelectorAll("#sim-pick .sim-opt span")].at(-1).textContent, stored: JSON.parse(localStorage.getItem("argus.scenarios.v1")).find((s) => s.id === "sc-old-1") }));
+  check("a plan changed in Korean by 1.0.1 is said in English, with its change", /^\d+\. Punish their first gank · First gank: Mid$/.test(legacy.title) && legacy.stored.base?.template === "punish_gank" && legacy.stored.title === undefined, JSON.stringify(legacy).slice(0, 300));
   check("no console errors", browser.consoleErrors.length === 0, browser.consoleErrors.join(" | "));
 } catch (e) {
   check("test ran to the end", false, e.stack);
