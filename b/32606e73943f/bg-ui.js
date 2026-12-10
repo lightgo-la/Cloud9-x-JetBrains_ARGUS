@@ -27,7 +27,7 @@ async function idb(mode, fn) {
     const tx = db.transaction("assets", mode);
     const req = fn(tx.objectStore("assets"));
     tx.oncomplete = () => { db.close(); resolve(req?.result); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onerror = tx.onabort = () => { db.close(); reject(tx.error ?? new Error("storage aborted")); }; // a full disk aborts the transaction
   });
 }
 const idbGet = (k) => idb("readonly", (s) => s.get(k));
@@ -109,7 +109,7 @@ async function decode(file) {
 }
 
 /** Validates and, if every requirement passes, stores and applies the image. */
-export async function useCustomFile(file) {
+async function useCustomFile(file) {
   // Type and size are checked before decoding, so oversized files are never decoded.
   let r = validateBackground({ type: file.type, size: file.size, decoded: false });
   const preOk = r.checks.find((c) => c.key === "type").ok && r.checks.find((c) => c.key === "size").ok;

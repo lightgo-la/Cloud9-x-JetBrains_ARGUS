@@ -1,6 +1,7 @@
 // Step 1, Scout: map, jungle paths, vision, lanes and formations of one team.
 import { $, A, adjText, analysedTeam, CLUSTER_HEX, esc, fmt, heatView, MAX_PATHS, mmss, OTHER_HEX, pct, S, segValue, showError, stackBar, timed, tracksView, updatePerf } from "./core.js";
-import { playedHtml } from "./champions.js";
+import { bansHtml, playedHtml } from "./champions.js";
+import { localDay } from "./dom.js";
 import { t } from "./i18n.js";
 import { campText, Minimap, RAMP_BLUE, RAMP_ORANGE } from "./map.js";
 
@@ -33,7 +34,8 @@ export function renderMacro() {
   drawMap();
   renderInsights();
   renderClusters();
-  $("m-played").innerHTML = playedHtml({ pool: S.profile.champion_pool, roster: S.profile.roster });
+  const history = { pool: S.profile.champion_pool, roster: S.profile.roster, drafts: S.profile.drafts, bans: S.profile.bans, bans_against: S.profile.bans_against };
+  $("m-played").innerHTML = playedHtml(history) + bansHtml(history);
   renderFormation();
   renderLanes();
   renderTable();
@@ -77,6 +79,9 @@ function visibleTracks() {
   }
   return out.sort((a, b) => !!a.strong - !!b.strong); // the stressed ones on top
 }
+
+/** Draws the map again from what is computed, after a change of what is shown. */
+export const redrawMap = () => S.profile && drawMap();
 
 function drawMap() {
   const t0 = performance.now();
@@ -191,8 +196,8 @@ function renderLanes() {
 function gameText(g) {
   const at = new Date(g.date);
   if (!g.date || isNaN(at)) return g.match_id;
-  const day = g.date.includes("T") ? `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, "0")}-${String(at.getDate()).padStart(2, "0")}` : g.date;
-  const set = /-G(\d+)$/.exec(g.match_id);
+  const day = g.date.includes("T") ? localDay(at) : g.date;
+  const set = g.match_id.startsWith("GRID-") && /-G(\d+)$/.exec(g.match_id); // a game of a real series (sample ids count games, not sets)
   return set ? `${day} · ${t("set_n", { n: set[1] })}` : day;
 }
 

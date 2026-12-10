@@ -4,11 +4,11 @@ import { champTextOf, withKoreanNames } from "./champions.js";
 import { t, getLang } from "./i18n.js";
 import { $, esc, keepFocus, local, mmss, sseEvents } from "./dom.js";
 import { currentResults, forgetResults, pct, pp, renderSimulation, runSimulation, simulationReport } from "./simulation.js";
-import { aiOffline, fmtUsd, providerName } from "./assist.js";
+import { aiOffline, ERROR_KEYS, fmtUsd, providerName } from "./assist.js";
 
 const LIB_KEY = "argus.scenarios.v1";
 export const MAX_SIM = 3;
-export const PLAN_FIELDS = {
+const PLAN_FIELDS = {
   jungle_start: ["topside", "botside"],
   level1: ["invade", "defend", "standard"],
   first_gank: ["top", "mid", "bot", "none"],
@@ -259,7 +259,7 @@ async function generateWithAI() {
     const keptNote = () => (kept ? ` ${esc(t("sc_kept", { n: kept }))}` : "");
     if (e.name === "AbortError") setStatus(() => esc(t("as_stopped")) + keptNote(), "muted");
     else {
-      const key = { no_server: "as_err_no_server", auth: "as_err_auth", budget: "as_err_budget", quota: "as_err_quota", rate_limit: "as_err_rate", refusal: "as_err_refusal", invalid_output: "sc_err_invalid", truncated: "sc_err_invalid" }[e.kind] ?? (e instanceof TypeError ? "as_err_no_server" : "as_err_other");
+      const key = { invalid_output: "sc_err_invalid", truncated: "sc_err_invalid" }[e.kind] ?? ERROR_KEYS[e.kind] ?? (e instanceof TypeError ? "as_err_no_server" : "as_err_other");
       const msg = e.message ?? "";
       const cat = e.category ?? "—";
       setStatus(() => `✕ ${esc(t(key, { message: msg, category: cat, name: providerName() }))}${keptNote()} ${esc(t("sc_try_data"))}`, "err");
@@ -326,7 +326,10 @@ export function renderScenarios() {
   $("sc-empty").hidden = lib.length > 0;
   $("sc-empty").innerHTML = `<b>${esc(t("sc_empty_title"))}</b><p>${esc(t(aiOffline() ? "sc_empty_offline" : "sc_empty_body"))}</p><button class="primary" data-fill="plans">${esc(t("sc_data"))}</button>`;
   renderAI();
+  // Cards are drawn again on every change: what was unfolded stays unfolded.
+  const open = new Set([...$("sc-list").querySelectorAll("details[open]")].map((d) => d.closest("[data-id]")?.dataset.id));
   keepFocus($("sc-list"), () => ($("sc-list").innerHTML = lib.map(cardHtml).join("")));
+  for (const d of $("sc-list").querySelectorAll("details")) if (open.has(d.closest("[data-id]")?.dataset.id)) d.open = true;
   paintStatus();
 }
 

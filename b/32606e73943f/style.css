@@ -86,8 +86,6 @@ button:focus-visible, [role=button]:focus-visible, select:focus-visible, input:f
 .seg button.on { background: var(--surface-2); color: var(--text-primary); box-shadow: inset 0 -2px 0 var(--text-primary); }
 .group-label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-secondary); }
 [hidden] { display: none !important; }
-.banner { padding: 6px 18px; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid var(--line); }
-.banner::before { content: "ⓘ "; }
 .error { margin: 8px 18px; padding: 8px 12px; border: 1px solid var(--critical); border-radius: var(--radius); }
 .error::before { content: "✕ "; color: var(--critical); font-weight: 700; }
 
@@ -126,7 +124,7 @@ summary { cursor: pointer; color: var(--text-secondary); }
 .note.info { border-left-color: #555; background: var(--surface-2); }
 .note.info::before { content: "ⓘ "; color: var(--text-secondary); }
 .cluster { display: grid; grid-template-columns: 18px 1fr auto; gap: 8px; align-items: center; padding: 5px 4px; border-radius: 4px; cursor: default; }
-.cluster:hover, .cluster.hl { background: var(--surface-2); }
+.cluster:hover { background: var(--surface-2); }
 .cluster i { width: 14px; height: 4px; border-radius: 2px; }
 .cluster .meta { font-size: 12px; color: var(--text-secondary); }
 .stack { display: flex; height: 14px; gap: 2px; margin: 4px 0 6px; }
@@ -181,6 +179,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .played .list { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 2px 12px; color: var(--text-secondary); }
 .played .often { color: var(--text-primary); }
 .played .gone { color: var(--text-secondary); opacity: .7; }
+.played.bans .role { font-size: 12px; color: var(--text-secondary); }
 .played-box { margin-top: 12px; }
 .played-box > summary { cursor: pointer; font-size: 13px; font-weight: 600; }
 .recs .sub.by { color: var(--text-primary); }
@@ -486,7 +485,7 @@ button.small { font-size: 12px; padding: 1px 7px; }
   .tune-row { grid-template-columns: 1fr auto; }
   .chart { overflow-x: auto; }
   .gold-chart { min-width: 560px; }
-  .chart .tooltip { display: none; } /* the table below the chart has every figure */
+  .chart .tooltip { display: none; } /* no hovering on a phone: the "table" view has the medians */
   input[type=search] { min-width: 0; width: 100%; flex-basis: 100%; }
   #assist { width: 100vw; height: 100dvh; border-left: 0; }
   #report-dialog { width: 100vw; max-width: 100vw; height: 100dvh; margin: 0; border: 0; border-radius: 0; }

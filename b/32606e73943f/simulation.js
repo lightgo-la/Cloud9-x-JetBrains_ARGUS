@@ -1,17 +1,16 @@
 // Step 4: the plans of step 3 in the Monte-Carlo model, side by side.
 import { A, showError } from "./core.js";
-import { $, esc, keepFocus, local } from "./dom.js";
+import { $, esc, goldText as goldFmt, keepFocus, local } from "./dom.js";
 import { t } from "./i18n.js";
 import { initReplay, renderReplay } from "./replay.js";
 import { cloneScenario, generateFromData, inputs, MAX_SIM, scenarios, texts, updateLibrary, valueLabel } from "./scenarios.js";
 
 const SERIES_HEX = ["#338ced", "#e76624", "#00a888"]; // validated categorical slots (dark)
 const BASE_HEX = "#8a8a8a";
-export const NOTICEABLE = 0.015; // as in scenario-core: smaller differences are noise
+const NOTICEABLE = 0.015; // as in scenario-core: smaller differences are noise
 const DEFAULT_SEED = 2026;
 export const pct = (x, d = 0) => `${((x ?? 0) * 100).toFixed(d)}%`;
 export const pp = (x) => `${x >= 0 ? "+" : "−"}${Math.abs(x * 100).toFixed(1)}%p`;
-const goldFmt = (g) => `${g >= 0 ? "+" : "−"}${Math.abs(Math.round(g)).toLocaleString()}`;
 
 // ------------------------------------------------------------------ results and what they are about
 
@@ -57,7 +56,7 @@ export function runSimulation() {
   const t0 = performance.now();
   try {
     const out = JSON.parse(A.simulate(JSON.stringify(req)));
-    simOut = { ...out, ms: performance.now() - t0, plans: chosen.map((s) => ({ ...cloneScenario(s), id: s.id })), basis: basis() };
+    simOut = { ...out, sensitivity: req.sensitivity, ms: performance.now() - t0, plans: chosen.map((s) => ({ ...cloneScenario(s), id: s.id })), basis: basis() };
   } catch (e) {
     showError(e);
   }
@@ -95,7 +94,7 @@ function cardsHtml(ss) {
     .join("");
 }
 
-/** Gold-difference bands over time: median line + p10–p90 band per series, crosshair tooltip. */
+/** Gold difference over time: the median line of every series, the p10–p90 band of the default plan, crosshair tooltip. */
 function chartSvg(ss) {
   const W = 1000, H = 300, L = 56, R = 16, T = 12, B = 30;
   const xs = ss[0].r.gold.map((b) => b.minute);
@@ -173,7 +172,7 @@ function phasesHtml(ss, phases) {
 
 function tuningHtml(ss) {
   const rows = ss.filter((s) => !s.baseline).map((s) => {
-    if (!s.suggestions?.length) return `<div class="tune"><div class="name"><i style="background:${s.color}"></i>${esc(s.name)}</div><p class="muted small">${esc(t(simOut.results.length && $("sim-sens").checked ? "sim_no_better" : "sim_sens_off"))}</p></div>`;
+    if (!s.suggestions?.length) return `<div class="tune"><div class="name"><i style="background:${s.color}"></i>${esc(s.name)}</div><p class="muted small">${esc(t(simOut.results.length && simOut.sensitivity ? "sim_no_better" : "sim_sens_off"))}</p></div>`;
     return `<div class="tune"><div class="name"><i style="background:${s.color}"></i>${esc(s.name)}</div>${s.suggestions
       .map((g) => `<div class="tune-row"><span>${esc(t(`f_${g.change.field}`))} → <b>${esc(valueLabel(g.change.field, g.change.field === "lane_swap" ? g.change.value === "true" : g.change.value))}</b></span><span class="delta up">▲ ${pp(g.delta)}</span><button class="ghost small" data-apply="${s.id}" data-field="${g.change.field}" data-value="${esc(g.change.value)}">${esc(t("sim_apply_change"))}</button></div>`)
       .join("")}</div>`;

@@ -70,10 +70,13 @@ export async function loadStored() {
 export async function resetToSamples() {
   if (!S.synthetic && !confirm(t("reset_confirm", { n: S.matchCount }))) return;
   clearError();
+  delete document.body.dataset.reset;
   await loadSamples(); // first: if they cannot be fetched, nothing is lost
+  if (!S.synthetic) return; // files or professional games came in meanwhile: those count, and stay stored
   await clearMatches();
   S.unsaved = false;
   renderDataMenu();
+  document.body.dataset.reset = "1"; // the stored files are gone too: a reload now shows the samples (for automated checks)
 }
 
 export async function loadFiles(files) {
@@ -144,8 +147,9 @@ export function labelDraftMeta() {
   $("d-meta-text").textContent = t("meta_on", { p: m.patch, n: m.games.toLocaleString() });
 }
 
-export async function initDraftMeta() {
-  draftMeta = await fetchDraftMeta();
+/** `pending`: the statistics asked for earlier, so that the first screen does not wait for the answer. */
+export async function initDraftMeta(pending = fetchDraftMeta()) {
+  draftMeta = await pending;
   if (!draftMeta) return;
   try {
     S.metaInfo = JSON.parse(A.load_draft_meta(draftMeta));
@@ -182,7 +186,7 @@ function afterDataChange() {
   S.grid = matches.length > 0 && matches.every((m) => m.match_id.startsWith("GRID-"));
   S.teams = teams;
   renderDataMenu();
-  // League average of pre-dragon wards, for context on the vision card.
+  // Average of pre-dragon wards over the loaded teams, for context on the vision card. (With professional games the league comparison says it.)
   const vals = teams.map((x) => JSON.parse(A.profile(x.team)).tendency.dragon_wards_per_window);
   S.leagueVision = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
   fillMatchup(teams);
@@ -205,8 +209,8 @@ export function relabelMatchup() {
 function fillMatchup(teams) {
   const saved = { us: local.get("argus.us") ?? $("g-us").value, them: local.get("argus.them") ?? $("g-them").value };
   const has = (n) => teams.some((x) => x.team === n);
-  const us = has(saved.us) ? saved.us : teams.find((x) => x.team === "Team Azure")?.team ?? teams[0]?.team ?? "";
-  const them = has(saved.them) && saved.them !== us ? saved.them : teams.find((x) => x.team !== us && x.team === "Red Lynx")?.team ?? teams.find((x) => x.team !== us)?.team ?? "";
+  const us = has(saved.us) ? saved.us : teams.find((x) => x.team === DEMO_TEAMS.us)?.team ?? teams[0]?.team ?? "";
+  const them = has(saved.them) && saved.them !== us ? saved.them : teams.find((x) => x.team !== us && x.team === DEMO_TEAMS.them)?.team ?? teams.find((x) => x.team !== us)?.team ?? "";
   const opts = (sel) => option("", "—", !sel) + teams.map((x) => option(x.team, teamLabel(x), x.team === sel)).join("");
   $("g-us").innerHTML = opts(us);
   $("g-them").innerHTML = opts(them);
@@ -220,6 +224,7 @@ export function onMatchupChange() {
   S.matchup = { "g-us": m.us, "g-them": m.them };
   S.team = analysedTeam();
   applyTeams();
+  relabelIntro(); // the demo text names the team
   renderMacro();
   renderScenarios();
   renderSimulation();

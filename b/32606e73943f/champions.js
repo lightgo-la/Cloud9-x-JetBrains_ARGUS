@@ -91,7 +91,7 @@ export function gamesWith(h, id) {
 const playedText = (c) => `${c.champ == null ? c.champion : champText(c.champ)} ${c.games}`;
 
 /** `[role, player, note, champions]` for every player, by role, present players first. */
-export function playedRows(h) {
+function playedRows(h) {
   return ROLES.flatMap((role) => h.roster.filter((p) => p.role === role).map((p, i, all) => ({
     role, player: p.player, recent: p.recent, first: i === 0,
     note: [all.length > 1 ? t("games_n", { n: p.games }) : "", p.recent ? "" : t("pl_former")].filter(Boolean).join(" · "),
@@ -110,3 +110,14 @@ export function playedHtml(h, gone = new Set()) {
     return `<div class="played${r.recent ? "" : " former"}${r.first ? " first" : ""}"><div class="role">${r.first ? esc(t(r.role)) : ""}<span class="muted">${esc(r.player)}${r.note ? `<br>${esc(r.note)}` : ""}</span></div><div class="list">${champs}</div></div>`;
   }).join("");
 }
+
+const MAX_BANS = 8;
+const banText = (b) => `${b.champ == null ? b.champion : champText(b.champ)} ${b.games}`;
+
+/** The bans of a team and against it, where the games record their drafts (GRID): empty otherwise. */
+export function bansHtml(h) {
+  if (!h.drafts) return "";
+  const line = (label, list) => `<div class="played bans"><div class="role">${esc(label)}</div><div class="list">${list.slice(0, MAX_BANS).map((b) => `<span class="${b.games > 1 ? "often" : ""}">${esc(banText(b))}</span>`).join(" ") || "—"}</div></div>`;
+  return line(t("bans_by", { n: h.drafts }), h.bans) + line(t("bans_against"), h.bans_against);
+}
+export const bansReport = (h) => (h.drafts ? [[t("rep_bans"), t("bans_by", { n: h.drafts }), h.bans.slice(0, MAX_BANS).map(banText).join(", ")], [t("rep_bans"), t("bans_against"), h.bans_against.slice(0, MAX_BANS).map(banText).join(", ")]] : []);

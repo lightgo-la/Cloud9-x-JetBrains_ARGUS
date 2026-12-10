@@ -4,7 +4,7 @@ import { local } from "./dom.js";
 const STR = {
   en: {
     synthetic: "Synthetic sample data (planted tendencies) — load real GRID / Riot files to replace",
-    team: "Team", layer: "Layer", objective: "Objective", window: "Window (s)", side_filter: "Side",
+    layer: "Layer", objective: "Objective", window: "Window (s)", side_filter: "Side",
     layer_paths: "Jungle paths 0:00–4:00", layer_wards: "Pre-objective wards", layer_presence: "Jungler presence 0:00–4:00",
     all: "All", both: "Both", blue: "Blue", red: "Red", blue_side: "Blue side", red_side: "Red side",
     dragon: "Dragon", grubs: "Void Grubs", herald: "Rift Herald", baron: "Baron",
@@ -17,6 +17,7 @@ const STR = {
     rep_head: "{us} vs {them}", rep_sub: "{date} · {n} scouted games of {them}", rep_scouting: "Scouting: {them}", rep_draft: "Draft", rep_plans: "Game plans", rep_sim: "Simulation",
     rep_pool: "Champions played", rep_role: "Role", rep_player: "Player", rep_champions: "Champions and games",
     pl_title: "Champions of {team} ({n} games)", pl_gone: "Not available in this game", pl_by: "Played: {list}", pl_by_them: "opponent {n} of {of}", pl_by_us: "us {n} of {of}", pl_now: "{n} by present players", pl_former: "not in the last 5 games",
+    bans_by: "Their bans ({n} drafts)", bans_against: "Banned against them", rep_bans: "Bans",
     pl_key_them: "games of the opponent with it", pl_key_us: "our games with it", search_none: "No champion found.", rep_warnings: "Composition warnings",
     rep_map_paths: "Jungle paths 0:00–4:00", rep_map_wards: "Wards in the 60 s before dragon spawns",
     rep_no_opponent: "No opponent selected.", rep_no_draft: "The draft has not started.", rep_no_plans: "No game plan for this matchup yet.", rep_no_sim: "No simulation for this matchup yet.",
@@ -64,7 +65,7 @@ const STR = {
     card_lanes: "Lane assignment", card_aggr: "Early aggression index",
     topside: "topside", botside: "botside",
     v_start: "{side} {pct} ({n}/{d})", v_invade: "{pct} of games ({n}/{d})", v_gank: "{lane} {pct} · there at {t} on average",
-    v_vision: "{w} wards in the {s}s before spawn", v_vision_cmp: "league avg {w}", v_lanes: "ADC mid after 14:00 {a} · lane swap {b}",
+    v_vision: "{w} wards in the {s}s before spawn", v_vision_cmp: "avg of the loaded teams {w}", v_lanes: "ADC mid after 14:00 {a} · lane swap {b}",
     v_aggr: "{v} / 1.00 (invades, early ganks, vision)",
     low_res: "Positions are only every {s}s in this data — 5s pathing is interpolated; paths are estimates, and level-1 invades and the order of the first clear cannot be seen.",
     est_pos: "{n} ward positions were estimated from the placer (source has no ward coordinates).",
@@ -85,7 +86,7 @@ const STR = {
     next_game: "Next game", next_side: "Our side next game", series_over: "Series complete",
     recs: "Recommendations", rec_for: "for {who} {act}", depth: "Depth", beam: "Beam", width: "Candidates",
     search_stats: "{nodes} nodes · {ms} ms in Wasm", apply_top: "Apply #1", auto_them: "Auto-pick opponent turns",
-    value: "Value", reply: "Expected reply", why: "Why", deny: "denies opponent {v}", gain: "score {v}",
+    value: "Value", reply: "Expected reply", deny: "denies opponent {v}", gain: "score {v}",
     comp: "Composition", ad: "Physical", ap: "Magic", g_tank: "Frontline", g_cc: "Hard CC", g_clear: "Waveclear",
     g_side: "Side lane", g_early: "Early game", g_dmg: "Damage",
     locked: "Fearless lock", locked_by: "Used in G{g} by {who}", banned: "Banned", picked: "Picked",
@@ -282,7 +283,7 @@ const STR = {
   },
   ko: {
     synthetic: "합성 샘플 데이터(성향을 심어 둔 가상 경기) — 실제 GRID / Riot 파일을 불러오면 교체됩니다",
-    team: "팀", layer: "레이어", objective: "오브젝트", window: "구간(초)", side_filter: "진영",
+    layer: "레이어", objective: "오브젝트", window: "구간(초)", side_filter: "진영",
     layer_paths: "정글 동선 0:00–4:00", layer_wards: "오브젝트 전 와드", layer_presence: "정글러 체류 0:00–4:00",
     all: "전체", both: "양쪽", blue: "블루", red: "레드", blue_side: "블루 진영", red_side: "레드 진영",
     dragon: "드래곤", grubs: "공허 유충", herald: "협곡의 전령", baron: "바론",
@@ -295,6 +296,7 @@ const STR = {
     rep_head: "{us} vs {them}", rep_sub: "{date} · {them} 스카우팅 {n}경기", rep_scouting: "스카우팅: {them}", rep_draft: "드래프트", rep_plans: "게임 플랜", rep_sim: "시뮬레이션",
     rep_pool: "사용한 챔피언", rep_role: "포지션", rep_player: "선수", rep_champions: "챔피언과 경기 수",
     pl_title: "{team} 챔피언 기록 ({n}경기)", pl_gone: "이번 세트에는 쓸 수 없음", pl_by: "사용한 경기: {list}", pl_by_them: "상대 {of}경기 중 {n}", pl_by_us: "우리 {of}경기 중 {n}", pl_now: "현재 선수 {n}", pl_former: "최근 5경기 결장",
+    bans_by: "이 팀의 밴 ({n}경기)", bans_against: "상대가 이 팀에게 한 밴", rep_bans: "밴",
     pl_key_them: "상대가 쓴 경기 수", pl_key_us: "우리가 쓴 경기 수", search_none: "찾는 챔피언이 없습니다.", rep_warnings: "조합 경고",
     rep_map_paths: "정글 동선 0:00–4:00", rep_map_wards: "드래곤 생성 전 60초 와드",
     rep_no_opponent: "상대 팀이 선택되지 않았습니다.", rep_no_draft: "드래프트를 아직 시작하지 않았습니다.", rep_no_plans: "이 대진의 게임 플랜이 아직 없습니다.", rep_no_sim: "이 대진의 시뮬레이션이 아직 없습니다.",
@@ -342,7 +344,7 @@ const STR = {
     card_lanes: "라인 배치", card_aggr: "초반 공격성 지수",
     topside: "탑사이드", botside: "봇사이드",
     v_start: "{side} {pct} ({n}/{d})", v_invade: "경기의 {pct} ({n}/{d})", v_gank: "{lane} {pct} · {lane} 갱 평균 {t}",
-    v_vision: "스폰 전 {s}초 동안 와드 {w}개", v_vision_cmp: "리그 평균 {w}", v_lanes: "14분 후 원딜 미드 {a} · 라인 스왑 {b}",
+    v_vision: "스폰 전 {s}초 동안 와드 {w}개", v_vision_cmp: "불러온 팀 평균 {w}", v_lanes: "14분 후 원딜 미드 {a} · 라인 스왑 {b}",
     v_aggr: "{v} / 1.00 (인베이드·초반 갱·시야)",
     low_res: "이 데이터는 위치가 {s}초마다만 있습니다 — 5초 동선은 보간한 추정치이며, 1레벨 인베이드와 첫 정글링 순서는 볼 수 없습니다.",
     est_pos: "와드 {n}개의 위치는 설치자 위치로 추정했습니다(원본에 와드 좌표 없음).",
@@ -362,7 +364,7 @@ const STR = {
     next_game: "다음 세트", next_side: "다음 세트 우리 진영", series_over: "시리즈 종료",
     recs: "추천", rec_for: "{who} {act}", depth: "깊이", beam: "빔", width: "후보 수",
     search_stats: "노드 {nodes}개 · Wasm {ms} ms", apply_top: "1순위 적용", auto_them: "상대 차례 자동 진행",
-    value: "가치", reply: "예상 응수", why: "근거", deny: "상대 이득 {v} 차단", gain: "점수 {v}",
+    value: "가치", reply: "예상 응수", deny: "상대 이득 {v} 차단", gain: "점수 {v}",
     comp: "조합", ad: "물리", ap: "마법", g_tank: "앞라인", g_cc: "하드 CC", g_clear: "라인 클리어",
     g_side: "사이드", g_early: "초반", g_dmg: "딜량",
     locked: "피어리스 잠금", locked_by: "{g}세트에 {who} 사용", banned: "밴됨", picked: "픽됨",
@@ -559,7 +561,9 @@ const STR = {
   },
 };
 
-let lang = local.get("argus.lang") || "en";
+/** The page speaks Korean to a browser that prefers it, until the visitor chooses. */
+const browserLang = () => (typeof navigator !== "undefined" && /^ko(-|$)/i.test(navigator.languages?.[0] ?? navigator.language ?? "") ? "ko" : "en"); // the first choice only: browsers append languages they have seen
+let lang = local.get("argus.lang") || browserLang();
 
 export function getLang() { return lang; }
 export function setLang(l) { lang = STR[l] ? l : "en"; local.set("argus.lang", lang); }

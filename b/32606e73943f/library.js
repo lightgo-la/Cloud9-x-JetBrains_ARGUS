@@ -10,7 +10,7 @@ let onLoad = async () => {};
 let busy = false;
 
 /** The newest `n` games of each team; `season` is the major patch ("16") or "" for all. `games` is sorted newest first. */
-export function chooseGames(games, teams, n, season) {
+function chooseGames(games, teams, n, season) {
   const picked = new Set();
   for (const team of teams.filter(Boolean)) {
     for (const g of games.filter((g) => g.teams.includes(team) && (!season || g.patch.startsWith(`${season}.`))).slice(0, n)) picked.add(g.id);
@@ -55,7 +55,7 @@ export function relabelLibrary() {
 }
 
 async function load() {
-  if (busy) return;
+  if (busy || !index) return; // no library (yet): the button is hidden, but a keyboard shortcut or a script may still press it
   busy = true;
   $("lib-load").disabled = true;
   const s = selection();

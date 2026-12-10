@@ -1,7 +1,7 @@
 // The frame around the four steps: navigation, language, event handlers and start-up.
 import { $, A, matchup, ROLES, S, segValue, setSeg, showError, startEngine, updatePerf } from "./core.js";
 import { chooseDemoTeams, initDraftMeta, labelDraftMeta, loadFiles, loadLibraryGames, loadSamples, loadStored, onMatchupChange, relabelMatchup, renderDataMenu, resetToSamples } from "./data.js";
-import { initMap, map, onMapHover, renderMacro } from "./scout.js";
+import { initMap, map, onMapHover, redrawMap, renderMacro } from "./scout.js";
 import { act, applyTeams, demoDraft, mayDiscard, newSeries, nextGame, renderDraft, renderPool, restoreDiscarded, restoreSeries, setDraft, settingsChanged, undo } from "./draft.js";
 import { keepFocus, local } from "./dom.js";
 import { assistContext, buildReport, showsDemo } from "./context.js";
@@ -12,7 +12,7 @@ import { _debug as settingsDebug, initSettings, relabelSettings } from "./settin
 import { _debug as scenarioDebug, demoPlans, initScenarios, renderScenarios } from "./scenarios.js";
 import { initSimulation, renderSimulation } from "./simulation.js";
 import { _debug as replayDebug } from "./replay.js";
-import { initLibrary, relabelLibrary } from "./library.js";
+import { fetchDraftMeta, initLibrary, relabelLibrary } from "./library.js";
 import { enableDemo, initIntro, onIntroTab, relabelIntro, startDemo } from "./intro.js";
 import { _debug as reportDebug, initReport } from "./report.js";
 
@@ -45,10 +45,15 @@ function switchTab(name) {
   onIntroTab(name);
 }
 
+/** The role filter of the champion list. A click changes the list only. */
+function renderRoles() {
+  keepFocus($("d-roles"), () => ($("d-roles").innerHTML = ["all", ...ROLES].map((r) => `<button data-role="${r}" class="${S.role === r ? "on" : ""}" aria-pressed="${S.role === r}">${t(r === "all" ? "role_all" : r)}</button>`).join("")));
+  $("d-roles").querySelectorAll("button").forEach((b) => (b.onclick = () => { S.role = b.dataset.role; renderRoles(); renderPool(); }));
+}
+
 function relabel() {
   applyStatic();
-  keepFocus($("d-roles"), () => ($("d-roles").innerHTML = ["all", ...ROLES].map((r) => `<button data-role="${r}" class="${S.role === r ? "on" : ""}" aria-pressed="${S.role === r}">${t(r === "all" ? "role_all" : r)}</button>`).join("")));
-  $("d-roles").querySelectorAll("button").forEach((b) => (b.onclick = () => { S.role = b.dataset.role; relabel(); renderPool(); }));
+  renderRoles();
   if (S.team) renderMacro();
   if (S.draft) renderDraft();
   if (S.matchCount != null) renderDataMenu();
@@ -84,7 +89,8 @@ function wire() {
     };
     setSeg(id, segValue(id));
   }
-  for (const id of ["m-objective", "m-window", "m-side", "m-games"]) $(id).onchange = renderMacro;
+  for (const id of ["m-objective", "m-window"]) $(id).onchange = renderMacro;
+  for (const id of ["m-side", "m-games"]) $(id).onchange = redrawMap; // what is drawn, not what is computed
   // A team cannot play itself: choosing the other side's team swaps the two.
   for (const [id, other] of [["g-us", "g-them"], ["g-them", "g-us"]]) {
     $(id).onchange = () => {
@@ -101,7 +107,7 @@ function wire() {
   };
   $("next-step").onclick = () => switchTab(STEPS[STEPS.indexOf(currentTab) + 1]);
   $("data-menu").addEventListener("toggle", () => { if ($("data-menu").open) updatePerf(); });
-  $("m-files").onchange = (e) => { if (e.target.files.length) loadFiles([...e.target.files]); e.target.value = ""; };
+  $("m-files").onchange = (e) => { if (e.target.files.length) loadFiles([...e.target.files]).catch(showError); e.target.value = ""; };
   $("m-reset").onclick = () => resetToSamples().catch(showError);
   $("m-implications").onclick = (e) => {
     if (!e.target.closest("#m-to-draft")) return;
@@ -135,9 +141,9 @@ function wire() {
   $("d-reset").onclick = () => mayDiscard("reset_game_confirm") && act(() => A.draft_reset());
   $("d-next").onclick = () => act(nextGame);
   for (const id of ["d-mode", "d-bo", "d-side", "d-first"]) $(id).onchange = settingsChanged;
-  // Back and forward: the address names the step.
   // The skip link goes to the step on screen without touching the hash, which names the step.
   document.querySelector(".skip").onclick = (e) => { e.preventDefault(); $("content").focus(); };
+  // Back and forward: the address names the step.
   window.addEventListener("hashchange", () => {
     const step = STEPS.find((s) => new URLSearchParams(location.hash.slice(1)).has(s));
     if (step && step !== currentTab) switchTab(step);
@@ -161,6 +167,7 @@ let samplesLoaded = Promise.resolve();
 
 async function boot() {
   try {
+    const meta = fetchDraftMeta(); // asked at once; on the public site the answer is a 404
     applyStatic();
     initIntro();
     initBackground(); // not awaited: presets paint immediately, a custom image arrives later
@@ -176,7 +183,7 @@ async function boot() {
     // On the first visit the app does not wait for all samples. Later the chosen teams may need any of them.
     let loadRest = null;
     if (!(await loadStored())) loadRest = await loadSamples({ quick: local.get("argus.them") === null });
-    await initDraftMeta();
+    await initDraftMeta(meta);
     initLibrary({ onLoad: loadLibraryGames, onImport: initDraftMeta, showError }); // not awaited: the app works without it
     const hash = new URLSearchParams(location.hash.slice(1));
     // The demo helper below (#draft&auto=12) always starts from an empty draft and does not replace the stored one.

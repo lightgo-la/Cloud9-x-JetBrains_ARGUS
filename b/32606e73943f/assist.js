@@ -1,5 +1,5 @@
 // ARGUS Assist: the right-hand AI panel. One conversation per analysis tab; every request carries
-// the analysis currently on screen (built by app.js) and streams the answer from /api/assist.
+// the analysis currently on screen (built by context.js) and streams the answer from /api/assist.
 import { $, esc, local, sseEvents } from "./dom.js";
 import { renderMarkdown } from "./md.js";
 import { t, getLang } from "./i18n.js";
@@ -48,8 +48,11 @@ function bubble(tab, cls, html) {
   return el;
 }
 
+/** What the server's error kinds are called on the page; the scenarios use the same words. */
+export const ERROR_KEYS = { no_server: "as_err_no_server", auth: "as_err_auth", permission: "as_err_auth", budget: "as_err_budget", rate_limit: "as_err_rate", network: "as_err_network", bad_request: "as_err_bad", quota: "as_err_quota", server: "as_err_server", refusal: "as_err_refusal", context: "as_err_context", too_long: "as_err_long" };
+
 function errorText(kind, data = {}) {
-  const key = { no_server: "as_err_no_server", auth: "as_err_auth", permission: "as_err_auth", budget: "as_err_budget", rate_limit: "as_err_rate", network: "as_err_network", bad_request: "as_err_bad", quota: "as_err_quota", server: "as_err_server", refusal: "as_err_refusal", context: "as_err_context", too_long: "as_err_long" }[kind] ?? "as_err_other";
+  const key = ERROR_KEYS[kind] ?? "as_err_other";
   return t(key, { category: data.category ?? "—", message: data.message ?? "", name: providerName() });
 }
 
