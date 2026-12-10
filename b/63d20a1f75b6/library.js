@@ -55,7 +55,7 @@ export function relabelLibrary() {
 }
 
 async function load() {
-  if (busy) return;
+  if (busy || !index) return; // no library (yet): the button is hidden, but a keyboard shortcut or a script may still press it
   busy = true;
   $("lib-load").disabled = true;
   const s = selection();

@@ -130,7 +130,7 @@ function inputsHtml(inp) {
 }
 
 /** What the AI scenario generator sees. */
-function scenarioAIContext() {
+export function scenarioAIContext() {
   const inp = inputs();
   return withKoreanNames({ matchup: matchup(), simulator_inputs: inp, existing_scenarios: lib.slice(0, 6).map((s) => ({ title: texts(s).title, plan: s.plan })) });
 }
