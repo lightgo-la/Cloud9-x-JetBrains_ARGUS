@@ -75,6 +75,12 @@ export function withKoreanNames(context) {
   return { ...context, champion_names_ko: Object.fromEntries(list.filter((c) => KO[c.key] && text.includes(JSON.stringify(c.name))).map((c) => [c.name, KO[c.key]])) };
 }
 
+/** The Korean names of the champions that `text` names in English, for a translation into Korean. */
+export function koreanNamesIn(text) {
+  const named = (name) => new RegExp(`(?<!\\p{L})${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{L})`, "u").test(text);
+  return Object.fromEntries(list.filter((c) => KO[c.key] && text.includes(c.name) && named(c.name)).map((c) => [c.name, KO[c.key]]));
+}
+
 // ---------------------------------------------------------------- what a team has played
 
 /**

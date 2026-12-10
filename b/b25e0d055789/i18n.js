@@ -115,7 +115,7 @@ const STR = {
     as_slow_hint: "Taking longer than usual — Depth: Fast answers in about half the time.",
     as_cost: "≈ {c} (session {s})", as_err_budget: "The session AI budget is used up. Raise it or reset the counter in Settings (⚙).",
     sc_streaming: "Received {n}… {s} s", sc_kept: "{n} scenario(s) that arrived before this were kept.",
-    sc_lang_tip: "Written by the AI in this language when it was generated.",
+    sc_lang_tip: "Written in this language. It is translated as soon as the AI is available.", sc_translated_tip: "Translated by the AI from the language it was written in.",
     set_cost: "Usage & budget", set_spend: "This session: {c} · {n} AI calls", set_reset: "Reset counter", set_reset_done: "Usage counter reset.",
     set_budget: "Session budget (optional)", set_budget_ph: "no limit",
     set_budget_help: "AI requests stop when the estimated spend since the server started reaches this amount. Estimates use list prices; your Console billing is authoritative.",
@@ -393,7 +393,7 @@ const STR = {
     as_slow_hint: "평소보다 오래 걸립니다 — 분석 깊이를 '빠르게'로 하면 절반 정도 시간에 답합니다.",
     as_cost: "≈ {c} (세션 {s})", as_err_budget: "세션 AI 예산을 다 썼습니다. 설정(⚙)에서 예산을 올리거나 사용액을 초기화하세요.",
     sc_streaming: "{n}개 받음… {s}초", sc_kept: "그 전에 도착한 시나리오 {n}개는 남겨 두었습니다.",
-    sc_lang_tip: "생성할 때 AI가 이 언어로 작성했습니다.",
+    sc_lang_tip: "이 언어로 작성되었습니다. AI를 쓸 수 있게 되면 번역됩니다.", sc_translated_tip: "작성된 언어에서 AI가 번역했습니다.",
     set_cost: "사용량 · 예산", set_spend: "이번 세션: {c} · AI 호출 {n}회", set_reset: "사용액 초기화", set_reset_done: "사용액을 초기화했습니다.",
     set_budget: "세션 예산 (선택)", set_budget_ph: "제한 없음",
     set_budget_help: "서버 시작 이후 예상 사용액이 이 금액에 닿으면 AI 요청을 멈춥니다. 정가 기준 추정치이며, 실제 청구는 Console이 기준입니다.",
@@ -562,7 +562,7 @@ const STR = {
 };
 
 /** The page speaks Korean to a browser that prefers it, until the visitor chooses. */
-const browserLang = () => (typeof navigator !== "undefined" && [...(navigator.languages ?? []), navigator.language].some((l) => /^ko(-|$)/i.test(l ?? "")) ? "ko" : "en");
+const browserLang = () => (typeof navigator !== "undefined" && /^ko(-|$)/i.test(navigator.languages?.[0] ?? navigator.language ?? "") ? "ko" : "en"); // the first choice only: browsers append languages they have seen
 let lang = local.get("argus.lang") || browserLang();
 
 export function getLang() { return lang; }
