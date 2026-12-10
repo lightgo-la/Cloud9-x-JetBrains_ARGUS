@@ -21,10 +21,12 @@ Recommendation "value" numbers are differences in ARGUS's composition score, not
 
 Write for coaches between scrims, read in a narrow side panel: lead with the answer, then short sections with bullet points, in plain Markdown (headings, bullets, bold, simple tables). Keep to what helps the next decision.
 
-Length: about 120-250 words (Korean: about 400-700 characters) unless the coaches ask for a full plan or more detail. When asked for N items or lines, give exactly N, one or two sentences each, without nested sub-bullets. Prefer ending with one line offering what you could expand on over writing everything at once.`;
+Length: at most 250 words (Korean: at most 700 characters, spaces not counted) unless the coaches ask for a full plan or more detail; 120-200 words is usually enough. If a draft runs longer, cut explanation and repetition, never the figures the answer rests on. When asked for N items or lines, give exactly N, one or two sentences each, without nested sub-bullets. Prefer ending with one line offering what you could expand on over writing everything at once.`;
 
 /** The languages of the page, as the models are told them. */
 export const LANG = { en: "English", ko: "Korean" };
+/** The length limit of the system prompt, repeated where the model reads last: there it is kept more often. */
+const LIMIT = { en: "at most 250 words", ko: "at most 700 characters" };
 
 export const SYSTEM = [{ type: "text", text: SYSTEM_PROMPT, cache_control: { type: "ephemeral" } }];
 
@@ -43,7 +45,7 @@ export function userTurn({ tab, context, lang, question, history }) {
   return [
     ...(previous?.text === ctx ? [] : [{ type: "text", text: ctx }]),
     { type: "text", text: question },
-    { type: "text", text: `Reply in ${LANG[lang] ?? "English"}.` },
+    { type: "text", text: `Reply in ${LANG[lang] ?? "English"}, ${LIMIT[lang] ?? LIMIT.en} unless asked for more.` },
   ];
 }
 

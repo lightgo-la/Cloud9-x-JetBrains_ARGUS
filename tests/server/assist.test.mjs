@@ -124,12 +124,12 @@ test("streams an answer and sends the documented request shape", async () => {
   // language line come after them so every first question about a screen shares the cached prefix.
   assert.equal(b.system.length, 1);
   assert.match(b.system[0].text, /ARGUS Assist/);
-  assert.match(b.system[0].text, /Length: about 120-250 words/);
+  assert.match(b.system[0].text, /Length: at most 250 words/);
   assert.deepEqual(b.system[0].cache_control, { type: "ephemeral" });
   const blocks = [
     { type: "text", text: `<argus_context tab="macro">\n${JSON.stringify(ctx)}\n</argus_context>` },
     { type: "text", text: "상대 게임 플랜 요약" },
-    { type: "text", text: "Reply in Korean." },
+    { type: "text", text: "Reply in Korean, at most 700 characters unless asked for more." },
   ];
   assert.deepEqual(b.messages, [{ role: "user", content: [{ ...blocks[0], cache_control: { type: "ephemeral" } }, blocks[1], blocks[2]] }]);
   assert.deepEqual(done.user_content, blocks, "returned for replay, without the cache marker");

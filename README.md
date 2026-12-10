@@ -23,7 +23,12 @@ On the site above, *Show me* fills all four steps with one click. It shows **syn
 
 ## For judges: professional games in three steps
 
-1. Download ARGUS for your computer from the [latest release](https://github.com/lightgo-la/Cloud9-x-JetBrains_ARGUS/releases/latest) and unpack it. It is one program and needs neither Rust nor Node. It is not signed, so Windows and macOS ask once whether to open it.
+1. Download ARGUS for your computer from the [latest release](https://github.com/lightgo-la/Cloud9-x-JetBrains_ARGUS/releases/latest) and unpack it. It is one program and needs neither Rust nor Node. It is not signed by a publisher, so the first start takes one extra step:
+   - **Windows** (`ARGUS-windows-x64.zip`): double-click `ARGUS.exe`. If "Windows protected your PC" appears, choose *More info* → *Run anyway*.
+   - **macOS** (`ARGUS-macos-arm64.tar.gz`, Apple silicon): double-click `argus`. macOS blocks it the first time; open *System Settings* → *Privacy & Security* and choose *Open Anyway* next to "argus". Or, in Terminal, in the unpacked folder: `xattr -d com.apple.quarantine argus && ./argus`.
+   - **Linux** (`ARGUS-linux-x64.tar.gz`): `./argus` in the unpacked folder.
+
+   A small window (or the terminal) stays open while ARGUS runs, and the page opens in the browser; closing the window stops ARGUS.
 2. Download and unpack the hackathon's [GRID data repository](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter) (Code → Download ZIP).
 3. Start ARGUS; it opens in the browser. In the data menu (top right), *Add professional matches* finds the unpacked data in the usual places or takes its folder, and reads all 1,697 games in about 15 seconds. Then choose two teams and *Load these teams*.
 

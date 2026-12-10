@@ -62,7 +62,7 @@ node server/server.mjs                 # serves web/ + the AI endpoint on http:/
 ```
 
 ```sh
-cargo test --workspace                 # 120 tests
+cargo test --workspace                 # 121 tests
 ./check-linux.sh                       # the last commit on Linux (WSL), before a push; about a minute
 python bench/mutants.py                # fault injection: 29/29 mutants must be caught
 cargo build --profile qa -p argus-qa   # optimised + overflow checks

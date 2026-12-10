@@ -99,7 +99,7 @@ try {
   await ev(`document.querySelector('#assist-quick [data-q="threats"]').click(); true`);
   await waitAnswer("draft", 4);
   const kreq = mock.requests.at(-1).body;
-  check("Korean reply requested with chosen depth", kreq.messages.at(-1).content.at(-1).text === "Reply in Korean." && kreq.output_config.effort === "high" && /위협/.test(kreq.messages.at(-1).content.at(-2).text));
+  check("Korean reply requested with chosen depth", kreq.messages.at(-1).content.at(-1).text.startsWith("Reply in Korean,") && kreq.output_config.effort === "high" && /위협/.test(kreq.messages.at(-1).content.at(-2).text));
   await shot("assist-draft-ko.png");
   await ev(`document.getElementById("lang").click(); true`);
 

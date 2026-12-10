@@ -259,3 +259,14 @@ Five faults were found and fixed, each with a test that fails without the fix:
 A suspected fault was not one: a plan and the default plan with the same win rate (50.2 %) differ in gold, objectives and ganks.
 
 Rust 120, Node 93 and browser 419 checks pass; Firefox 144 and WebKit 26 22 each; QC 2,000 runs without a failure.
+
+### After the final check (same day)
+
+* **README:** the first start of the unsigned program on Windows (SmartScreen: More info → Run anyway), macOS (Privacy & Security → Open Anyway, or
+  `xattr -d com.apple.quarantine`) and Linux.
+* **Answer length:** the assistant wrote 250-370 words and 625-944 Korean characters against a guide of 250 and 700. The limit is now stated as a limit and
+  repeated in every question. Measured twice per tab and language on Claude Opus 5.5: all Korean answers 430-551 characters, English 246-300 words,
+  figures grounded 97-100 %, about $0.03 instead of $0.05 per answer.
+* **Suggestions:** a general plan that is still the default plan after fitting is no longer suggested; it only repeated the baseline of every comparison.
+
+Rust 121, Node 93 and browser 419 checks pass.

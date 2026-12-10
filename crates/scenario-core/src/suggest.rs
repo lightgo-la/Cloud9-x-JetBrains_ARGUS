@@ -270,6 +270,8 @@ pub fn tuned(base: &SimInput) -> Vec<Suggested> {
             now = w;
         }
     }
+    // A general plan that is still the default plan is the baseline every plan is compared with: as a suggestion it would only repeat it.
+    out.retain(|s| s.plan != Plan::default());
     out
 }
 
@@ -383,6 +385,18 @@ mod tests {
             let (ours, other) = (run(plan.jungle_start), run(if plan.jungle_start == JungleStart::Topside { JungleStart::Botside } else { JungleStart::Topside }));
             assert!(ours > other + 20.0, "{lane:?}: {ours} vs {other}");
         }
+    }
+
+    #[test]
+    fn no_suggestion_repeats_the_default_plan() {
+        // Their mid laner is the easiest to gank and grouping suits us: the general plan is the default plan itself.
+        let mut them = Comp::neutral();
+        them.roles[2][crate::sim::EARLY] = 1.0;
+        let opponent = Opponent { gank_share: [0.34, 0.33, 0.33], enough_games: true, ..Opponent::default() };
+        let base = SimInput { us: Comp::neutral(), them: them.clone(), opponent, plan: Plan::default(), runs: 100, seed: 1, blue: None };
+        assert!(suggest(&opponent, &base.us, &them).iter().any(|s| s.plan == Plan::default()), "the case this test is about");
+        let fitted = tuned(&base);
+        assert!(!fitted.is_empty() && fitted.iter().all(|s| s.plan != Plan::default()), "{:?}", fitted.iter().map(|s| s.template).collect::<Vec<_>>());
     }
 
     #[test]
