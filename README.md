@@ -6,6 +6,7 @@
 
 https://lightgo-la.github.io/Cloud9-x-JetBrains_ARGUS/
 
+<img width="2500" height="1200" alt="ARGUS_" src="https://github.com/user-attachments/assets/b7e32fa7-a2e1-4470-a027-8843a54b8857" />
 
 ## What it is
 
