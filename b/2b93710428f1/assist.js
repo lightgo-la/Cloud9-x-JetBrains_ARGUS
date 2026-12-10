@@ -17,6 +17,8 @@ export const fmtUsd = (x) => `$${x < 0.1 ? x.toFixed(3) : x.toFixed(2)}`;
 
 /** No ARGUS server answers, as on the public site: nothing can be asked, only the examples shown. */
 export const aiOffline = () => status.state === "offline";
+/** A server with a key answers: something can be asked without the coach asking first. */
+export const aiReady = () => status.state === "ready";
 function setStatus(next) {
   const before = status.state;
   status = next;
